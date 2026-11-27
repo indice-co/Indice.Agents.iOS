@@ -30,17 +30,6 @@ public struct ChatContentItem: Sendable, Equatable, Identifiable {
     }
 }
 
-private enum ContentType: String {
-    case multipleChoice = "application/vnd.indice.multiple-choice+json"
-    case callout = "application/vnd.indice.callout+json"
-    case confirmation = "application/vnd.indice.confirm+json"
-    case image = "application/vnd.indice.image+json"
-    case plainText = "text/plain"
-    case markdown = "text/markdown"
-    case text = "text"
-    case html = "text/html"
-}
-
 /// Maps API parts to view-independent content. It performs no networking and does
 /// not depend on UIKit, SwiftUI or WebKit; each host chooses its own components.
 public enum ChatContentMapper {
@@ -63,120 +52,56 @@ public enum ChatContentMapper {
     }
 
     private static func classify(_ part: ChatMessagePart) -> (content: ChatContentItem.Content, caption: String?) {
-        let type = mediaType(part.contentType)
-        let contentType = type.flatMap(ContentType.init(rawValue:))
+        let type = part.contentType?
+            .split(separator: ";", maxSplits: 1)
+            .first.map(String.init)
+        
+        let mediaType = nonempty(type)?.lowercased()
         let caption = nonempty(part.name)
-        
-        func unavailable(mediaType: String? = nil) -> (content: ChatContentItem.Content, caption: String?) {
-            (.unavailable(mediaType: mediaType ?? type), caption)
-        }
-        
-        func unsupported(mediaType: String? = nil) -> (content: ChatContentItem.Content, caption: String?) {
-            (.unsupported(mediaType: mediaType ?? type), caption)
-        }
-        
-        
+        let unavailable = ChatContentItem.Content.unavailable(mediaType: mediaType)
         
         guard let value = part.value else {
-            return unavailable()
+            return (unavailable, caption)
         }
-        
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        
-        
-        // These JSON envelopes become typed payloads for host-provided views.
-        // Match the web client's defaults and preserve actionable labels verbatim.
-        switch contentType {
+
+        switch PartMediaType(mediaType) {
+        case .text(let format):
+            switch PartValue(value) {
+            case .literal(let text): return (format.content(text), caption)
+            case .dataURI(let uri):  return (uri.content, caption)
+            case nil:                return (unavailable, caption)
+            }
+
+        case .image:
+            return (imageContent(value, declaredType: mediaType), caption)
+
+        case .imageReference:
+            guard let image = try? JSONDecoder().decode(ImageReference.self, from: Data(value.utf8)),
+                  let uri = image.uri ?? image.url else { return (unavailable, caption) }
+            return (imageContent(uri, declaredType: nil), nonempty(image.caption) ?? nonempty(image.alt) ?? caption)
+
         case .multipleChoice:
-            guard let fields = jsonObject(value) else {
-                return unavailable()
-            }
-            
-            let options: [String] = {
-                guard let values = fields["options"]?.arrayValue else {
-                    return []
-                }
-                
-                return values.compactMap(payloadString)
-            }()
-            
+            guard let fields = jsonObject(value) else { return (unavailable, caption) }
+            let options = fields["options"]?.arrayValue?.compactMap(payloadString) ?? []
             return (.multipleChoice(.init(options: options)), caption)
-            
+
         case .callout:
-            guard
-                let fields = jsonObject(value),
-                let text = payloadString(fields["text"])
-            else { return unavailable() }
-            
-            let severity = payloadString(fields["severity"]) ?? "info"
-            let callout = Callout.init(
-                severity: Callout.Severity(rawValue: severity) ?? .info,
-                title: payloadString(fields["title"]),
-                text: text)
-            
-            return (.callout(callout), caption)
-            
-        case .confirmation:
-            guard let fields = jsonObject(value) else {
-                return unavailable()
+            guard let fields = jsonObject(value), let text = payloadString(fields["text"]) else {
+                return (unavailable, caption)
             }
-            
+            let severity = payloadString(fields["severity"]).flatMap(Callout.Severity.init(rawValue:)) ?? .info
+            return (.callout(.init(severity: severity, title: payloadString(fields["title"]), text: text)), caption)
+
+        case .confirmation:
+            guard let fields = jsonObject(value) else { return (unavailable, caption) }
             let confirmation = Confirmation(
                 prompt: payloadString(fields["prompt"]),
                 confirmText: payloadString(fields["confirmText"]) ?? "Yes",
                 cancelText: payloadString(fields["cancelText"]) ?? "No")
-            
             return (.confirmation(confirmation), caption)
-                    
-        default: break
-        }
 
-        // `image+json` is the web client's image envelope. Also accept the older
-        // persisted url/alt spellings; raw image/* parts already carry their URI.
-        if contentType == .image {
-            guard let image = try? JSONDecoder().decode(ImageReference.self, from: Data(value.utf8)),
-                  let uri = image.uri ?? image.url
-            else { return unavailable() }
-            
-            return (imageContent(uri, declaredType: nil), nonempty(image.caption) ?? nonempty(image.alt) ?? caption)
-        }
-
-        if type?.hasPrefix("image/") == true {
-            return (imageContent(trimmed, declaredType: type), caption)
-        }
-
-        // Classify an entire data URI, never search arbitrary prose for "data:".
-        // The API already provides boundaries in parts; splitting concatenated
-        // response.text would lose them and could reinterpret ordinary text/code.
-        if trimmed.prefix(5).lowercased() == "data:", type == nil || type?.hasPrefix("text/") == true || contentType == .text {
-            guard let uri = DataURI(trimmed) else {
-                return unavailable()
-            }
-            
-            if uri.mediaType.hasPrefix("image/") {
-                return (.imageData(uri.data, mediaType: uri.mediaType), caption)
-            }
-            
-            guard let uriType = ContentType(rawValue: uri.mediaType) else {
-                return unsupported(mediaType: uri.mediaType)
-            }
-            
-            guard [ContentType.html, .plainText, .markdown, .text].contains(uriType) else {
-                return unsupported(mediaType: uri.mediaType)
-            }
-            
-            guard let text = uri.text else {
-                return unavailable(mediaType: uri.mediaType)
-            }
-            
-            return (textContent(text, type: uri.mediaType), caption)
-        }
-
-        return switch contentType {
-        case .plainText       : (.text(value), caption)
-        case .markdown, .text : (.markdown(value), caption)
-        case .html            : (.html(value), caption)
-        default               : type == nil ? (.text(value), caption) : unsupported()
+        case .unknown:
+            return (.unsupported(mediaType: mediaType), caption)
         }
     }
 
@@ -193,32 +118,20 @@ public enum ChatContentMapper {
         return text
     }
 
-    private static func textContent(_ value: String, type: String) -> ChatContentItem.Content {
-        switch type {
-        case "text/html": .html(value)
-        case "text/markdown", "text": .markdown(value)
-        default: .text(value)
-        }
-    }
-
     private static func imageContent(_ value: String, declaredType: String?) -> ChatContentItem.Content {
-        let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if value.prefix(5).lowercased() == "data:" {
-            guard let uri = DataURI(value), uri.mediaType.hasPrefix("image/") else {
-                return .unavailable(mediaType: declaredType)
-            }
+        switch PartValue(value) {
+        case .literal(let text):
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
+                  ["https", "http"].contains(scheme), let host = url.host, !host.isEmpty,
+                  url.user == nil, url.password == nil else { return .unavailable(mediaType: declaredType) }
+            return .imageURL(url)
+        case .dataURI(let uri):
+            guard case .image = PartMediaType(uri.mediaType) else { return .unavailable(mediaType: declaredType) }
             return .imageData(uri.data, mediaType: uri.mediaType)
-        }
-        guard let url = URL(string: value), let scheme = url.scheme?.lowercased(),
-              ["https", "http"].contains(scheme), let host = url.host, !host.isEmpty,
-              url.user == nil, url.password == nil else {
+        case nil:
             return .unavailable(mediaType: declaredType)
         }
-        return .imageURL(url)
-    }
-
-    private static func mediaType(_ value: String?) -> String? {
-        nonempty(value?.split(separator: ";", maxSplits: 1).first.map(String.init))?.lowercased()
     }
 
     private static func nonempty(_ value: String?) -> String? {
@@ -238,6 +151,70 @@ public enum ChatContentMapper {
     }
 }
 
+private enum PartMediaType {
+    case text(TextFormat)
+    case image
+    case imageReference
+    case multipleChoice
+    case callout
+    case confirmation
+    case unknown
+
+    init(_ name: String?) {
+        switch name {
+        case nil, "text/plain": self = .text(.plain)
+        case "text", "text/markdown": self = .text(.markdown)
+        case "text/html": self = .text(.html)
+        case "application/vnd.indice.image+json": self = .imageReference
+        case "application/vnd.indice.multiple-choice+json": self = .multipleChoice
+        case "application/vnd.indice.callout+json": self = .callout
+        case "application/vnd.indice.confirm+json": self = .confirmation
+        case let name?:
+            guard let slash = name.firstIndex(of: "/") else {
+                self = .unknown
+                return
+            }
+            switch name[..<slash] {
+            case "image": self = .image
+            case "text": self = .text(.unsupported(name))
+            default: self = .unknown
+            }
+        }
+    }
+
+    enum TextFormat {
+        case plain, markdown, html
+        case unsupported(String)
+
+        func content(_ text: String) -> ChatContentItem.Content {
+            switch self {
+            case .plain: .text(text)
+            case .markdown: .markdown(text)
+            case .html: .html(text)
+            case .unsupported(let type): .unsupported(mediaType: type)
+            }
+        }
+    }
+}
+
+/// Preserve literal prose verbatim. Only a whole data URI is decoded, and a
+/// malformed URI stays unavailable while subsequent stream updates arrive.
+private enum PartValue {
+    case literal(String)
+    case dataURI(DataURI)
+
+    init?(_ raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let scheme = "data:"
+        guard trimmed.prefix(scheme.count).lowercased() == scheme else {
+            self = .literal(raw)
+            return
+        }
+        guard let uri = DataURI(trimmed.dropFirst(scheme.count)) else { return nil }
+        self = .dataURI(uri)
+    }
+}
+
 /// Data URI decoding is independent of the UI and of the part's declared type.
 /// `data:text/html;base64,...` is HTML, not an image. `image/*` is image content.
 /// Percent-encoded payloads are decoded as bytes, so non-text images also work.
@@ -245,11 +222,13 @@ private struct DataURI {
     let mediaType: String
     let data: Data
     private let charset: String?
-    private static let maximumBytes = 8 * 1024 * 1024
+    private static let maximumDecodedBytes = 8 * 1024 * 1024
+    private static let maximumEncodedBytes = 4 * maximumDecodedBytes
 
-    init?(_ raw: String) {
-        guard raw.prefix(5).lowercased() == "data:", let comma = raw.firstIndex(of: ",") else { return nil }
-        let header = raw[raw.index(raw.startIndex, offsetBy: 5)..<comma]
+    init?(_ body: Substring) {
+        guard let comma = body.firstIndex(of: ",") else { return nil }
+
+        let header = body[..<comma]
             .split(separator: ";", omittingEmptySubsequences: false).map(String.init)
         
         let declared = (header.first ?? "")
@@ -265,14 +244,15 @@ private struct DataURI {
                 .lowercased()
             }
         
+        let charsetPrefix = "charset="
         charset = parameters
-            .first { $0.hasPrefix("charset=") }
-            .map { String($0.dropFirst(8)).trimmingCharacters(in: CharacterSet(charactersIn: "\"")) }
+            .first { $0.hasPrefix(charsetPrefix) }
+            .map { String($0.dropFirst(charsetPrefix.count)).trimmingCharacters(in: CharacterSet(charactersIn: "\"")) }
         
-        let payload = raw[raw.index(after: comma)...]
+        let payload = body[body.index(after: comma)...]
         
         // Bound allocation before percent/base64 decoding as well as afterwards.
-        guard payload.utf8.count <= Self.maximumBytes * 4,
+        guard payload.utf8.count <= Self.maximumEncodedBytes,
               let bytes = Self.percentDecodedBytes(payload)
         else { return nil }
         
@@ -280,46 +260,64 @@ private struct DataURI {
             // Do not use ignoreUnknownCharacters: it can silently turn truncated
             // or malformed data into unrelated bytes. Only transport whitespace
             // is removable. '+' stays '+', unlike form-url-encoded decoding.
-            let base64 = bytes.filter { ![9, 10, 13, 32].contains($0) }
-            guard let decoded = Data(base64Encoded: Data(base64)), decoded.count <= Self.maximumBytes else { return nil }
+            let transportWhitespace = " \t\r\n".utf8
+            let base64 = bytes.filter { !transportWhitespace.contains($0) }
+            guard let decoded = Data(base64Encoded: Data(base64)), decoded.count <= Self.maximumDecodedBytes else { return nil }
             data = decoded
         } else {
-            guard bytes.count <= Self.maximumBytes else { return nil }
+            guard bytes.count <= Self.maximumDecodedBytes else { return nil }
             data = bytes
         }
     }
 
-    var text: String? {
-        let encoding: String.Encoding
-        switch charset {
-        case nil, "utf-8", "utf8"   : encoding = .utf8
-        case "us-ascii", "ascii"    : encoding = .ascii
-        case "iso-8859-1", "latin1" : encoding = .isoLatin1
-        case "windows-1252"         : encoding = .windowsCP1252
-        default: return nil
+    var content: ChatContentItem.Content {
+        switch PartMediaType(mediaType) {
+        case .text(.unsupported) : .unsupported(mediaType: mediaType)
+        case .text(let format)   :
+            text.map { format.content($0) }
+            ?? .unavailable(mediaType: mediaType)
+        case .image              : .imageData(data, mediaType: mediaType)
+        default                  : .unsupported(mediaType: mediaType)
         }
+    }
+
+    private var text: String? {
+        let encoding: String.Encoding? = {
+            switch charset {
+            case nil, "utf-8", "utf8"   : .utf8
+            case "us-ascii", "ascii"    : .ascii
+            case "iso-8859-1", "latin1" : .isoLatin1
+            case "windows-1252"         : .windowsCP1252
+            default: nil
+            }
+        }()
         
-        return String(data: data, encoding: encoding)
+        return encoding.flatMap { String(data: data, encoding: $0) }
     }
 
     private static func percentDecodedBytes(_ value: Substring) -> Data? {
         var result = Data()
         var iterator = value.utf8.makeIterator()
         while let byte = iterator.next() {
-            if byte == 37 { // %HH is an encoded byte, not necessarily a UTF-8 character.
-                guard let first = iterator.next(), let second = iterator.next(),
-                      let high = hex(first), let low = hex(second) else { return nil }
-                result.append(high * 16 + low)
+            if byte == UInt8(ascii: "%") {
+                guard
+                    let first  = iterator.next(),
+                    let second = iterator.next(),
+                    let high   = hexDigitValue(first),
+                    let low    = hexDigitValue(second)
+                else { return nil }
+                
+                result.append((high << 4) | low)
             } else { result.append(byte) }
         }
         return result
     }
 
-    private static func hex(_ value: UInt8) -> UInt8? {
-        switch value {
-        case 48...57: value - 48
-        case 65...70: value - 55
-        case 97...102: value - 87
+    private static func hexDigitValue(_ byte: UInt8) -> UInt8? {
+        switch byte {
+        case UInt8(ascii: "0")...UInt8(ascii: "9"): byte - UInt8(ascii: "0")
+        case UInt8(ascii: "A")...UInt8(ascii: "F"): byte - UInt8(ascii: "A") + 0xA
+        case UInt8(ascii: "a")...UInt8(ascii: "f"): byte - UInt8(ascii: "a") + 0xA
         default: nil
         }
     }
