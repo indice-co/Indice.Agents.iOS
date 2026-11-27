@@ -13,7 +13,7 @@ private struct ScrollToBottom<T: Hashable>: ViewModifier {
     let lastID: T?
     
     func body(content: Content) -> some View {
-        if false, #available(iOS 17, *) {
+        if false, #available(iOS 17, macOS 14, *) {
             content.defaultScrollAnchor(.bottom)
         } else {
             ScrollViewReader { proxy in

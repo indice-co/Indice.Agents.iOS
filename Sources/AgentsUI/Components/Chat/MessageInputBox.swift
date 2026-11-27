@@ -243,7 +243,7 @@ private struct MenuButtonStyleProvider: ViewModifier {
     }
 }
 
-@available(iOS 17, *)
+@available(iOS 17, macOS 14, *)
 #Preview {
     
     @Previewable

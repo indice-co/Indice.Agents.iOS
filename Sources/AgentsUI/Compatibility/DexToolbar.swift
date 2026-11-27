@@ -12,7 +12,7 @@ struct DEXToolbarModifier: ViewModifier {
     let onSelection: (UUID?) -> Void
     
     func body(content: Content) -> some View {
-        if #available(iOS 26, macOS 26, *) {
+        if #available(iOS 26, *) {
             content.toolbar(content: {
                 ToolbarItem(placement: .topBarLeading) {
                     // Dex.ImageAndName(size: .small)
@@ -27,6 +27,5 @@ struct DEXToolbarModifier: ViewModifier {
                 }
             })
         }
-        
     }
 }

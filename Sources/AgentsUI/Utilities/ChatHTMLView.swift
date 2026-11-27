@@ -100,6 +100,7 @@ private struct HTMLFragmentView: UIViewRepresentable {
     final class ContentWebView: WKWebView {
         var onWidthChange: (() -> Void)?
         private var lastWidth: CGFloat = 0
+        
         override func layoutSubviews() {
             super.layoutSubviews()
             if bounds.width != lastWidth {
