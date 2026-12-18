@@ -36,9 +36,7 @@ public actor ChatSessionService {
     private let streamUpdateTimeInterval: TimeInterval
 
     private var metadataValue: ChatSessionMetadata
-    private var metadataRevision = UUID()
-    private var pendingMetadataRevision: UUID?
-    private var metadataRefreshTask: Task<Void, Never>?
+    private var needsInitialTitle: Bool
 
     init(
         sessionStore: GuestSessionStore?,
@@ -50,6 +48,7 @@ public actor ChatSessionService {
         self.sessionStore = sessionStore
         self.repository = repository
         self.chatID = chatID
+        self.needsInitialTitle = chatID == nil
         self.history = (conversation?.messages ?? []).map { Message(value: $0) }
         
         if let conversation, let chatID {
@@ -60,8 +59,6 @@ public actor ChatSessionService {
         
         self.streamUpdateTimeInterval = streamUpdateInterval
     }
-
-    deinit { metadataRefreshTask?.cancel() }
 
     public func send(message: String) async throws {
         try await send(request: .init(text: message))
@@ -81,7 +78,6 @@ public actor ChatSessionService {
         
         try await identifyConversation(response.conversationId)
         await completeTurn(response)
-        refreshMetadata()
     }
 
     public func sendStream(message: String) async throws {
@@ -101,7 +97,6 @@ public actor ChatSessionService {
             try Task.checkCancellation()
             await completeTurn(response)
             await publishState(.completed)
-            refreshMetadata()
         } catch {
             if Task.isCancelled || error is CancellationError {
                 await keepPartialReply(from: accumulator, delivery: .cancelled)
@@ -149,17 +144,21 @@ public actor ChatSessionService {
 
     private func beginTurn(_ request: ChatRequest) async throws {
         guard !isSending else { throw AgentsError.turnInProgress }
-        guard let text = request.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw AgentsError.invalidRequest("A message cannot be empty.")
-        }
+        guard
+            let text = request.text,
+            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { throw AgentsError.invalidRequest("A message cannot be empty.") }
+        
         isSending = true
-        metadataRevision = UUID()
+        
         let userMessage = DexChatMessage(
             messageId: UUID().uuidString,
             authorName: request.authorName,
             role: .user,
             content: .init(parts: [.init(value: text, contentType: "text/markdown")]))
+        
         history.append(Message(value: userMessage))
+        
         await publishHistory()
     }
 
@@ -167,6 +166,15 @@ public actor ChatSessionService {
         lastResponse = response
         currentReply.update(with: response.messages ?? [])
         await finishReply(delivery: .complete)
+
+        if let usage = response.usage, metadataValue.updateQuestionCounts(from: usage) {
+            await publishMetadata()
+        }
+
+        if needsInitialTitle, let chatID, response.limitReached != true {
+            needsInitialTitle = false
+            Task { await loadInitialTitle(for: chatID) }
+        }
     }
 
     private func keepPartialReply(from accumulator: ChatStreamAccumulator, delivery: Message.Delivery) async {
@@ -262,53 +270,31 @@ public actor ChatSessionService {
 
     // MARK: Conversation metadata
 
-    private func identifyConversation(_ id: UUID?) async throws {
-        guard let id else { throw AgentsError.missingConversationID }
-        if let chatID {
-            guard chatID == id else { throw AgentsError.invalidStream("Unexpected conversation ID.") }
-            return
-        }
-        chatID = id
-        metadataValue = .init(id: id)
+    private func loadInitialTitle(for id: UUID) async {
+        guard let conversation = try? await repository.session(forChatId: id),
+              conversation.id == nil || conversation.id == id,
+              let title = conversation.title
+        else { return }
+
+        metadataValue.title = title
         await publishMetadata()
     }
 
-    private func refreshMetadata() {
-        pendingMetadataRevision = metadataRevision
-        guard metadataRefreshTask == nil else { return }
-        // One worker orders requests and coalesces completed turns while a fetch
-        // is pending. It does not hold the send guard or retain the session while
-        // waiting on NetworkClient, which does not propagate caller cancellation.
-        metadataRefreshTask = Task { [weak self, repository] in
-            while !Task.isCancelled, let request = await self?.nextMetadataRefresh() {
-                if let conversation = try? await repository.session(forChatId: request.chatID), !Task.isCancelled {
-                    await self?.applyMetadata(
-                        conversation,
-                        chatID: request.chatID,
-                        revision: request.revision)
-                }
-                // Failures leave the last known metadata and completed reply
-                // intact. A later completed turn requests another refresh.
-            }
+    private func identifyConversation(_ id: UUID?) async throws {
+        guard let id else {
+            throw AgentsError.missingConversationID
         }
-    }
-
-    private func nextMetadataRefresh() -> (chatID: UUID, revision: UUID)? {
-        guard let revision = pendingMetadataRevision, let chatID else {
-            metadataRefreshTask = nil
-            return nil
-        }
-        pendingMetadataRevision = nil
-        return (chatID, revision)
-    }
-
-    private func applyMetadata(_ conversation: DexConversation, chatID: UUID, revision: UUID) async {
-        guard
-            revision == metadataRevision,
-            conversation.id == nil || conversation.id == chatID
-        else { return }
         
-        metadataValue = .init(conversation: conversation, chatID: chatID)
+        if let chatID {
+            guard chatID == id else {
+                throw AgentsError.invalidStream("Unexpected conversation ID.")
+            }
+            
+            return
+        }
+        
+        chatID = id
+        metadataValue = .init(id: id)
         await publishMetadata()
     }
 

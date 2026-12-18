@@ -27,7 +27,34 @@ public struct ChatContentItem: Sendable, Equatable, Identifiable {
         /// A known content kind whose payload cannot currently be decoded. During
         /// streaming this may be temporary; encoded payloads never become prose.
         case unavailable(mediaType: String?)
+        
+        
+        case operation(requestId: String, _ operation: Operation)
     }
+}
+
+public enum OperationName: String, Sendable, Equatable {
+    case operationRequest     = "OperationRequest"
+    case userInputRequest     = "UserInputRequest"
+    case challengeRequestPort = "ChallengeRequestPort"
+    case otpRequest           = "OtpRequest"
+    case paymentRequest       = "PaymentRequest"
+}
+
+public enum Operation: Sendable, Equatable {
+    
+    public struct Info: Sendable, Equatable {
+        let operation: String
+        let description: String
+    }
+    
+    case operationRequest([Info])
+    case userInputRequest(message: String)
+    case challengeRequestPort(message: String)
+    case otpRequest(challengeCode: String, expirationDate: String /* FIXME: this should be a date property */)
+    case paymentRequest(methods: [String])
+    
+    
 }
 
 /// Maps API parts to view-independent content. It performs no networking and does
@@ -100,6 +127,52 @@ public enum ChatContentMapper {
                 cancelText: payloadString(fields["cancelText"]) ?? "No")
             return (.confirmation(confirmation), caption)
 
+        case .operation:
+            guard
+                let type = part.name.flatMap(OperationName.init(rawValue:)),
+                let requestId = part.requestId,
+                let fields = jsonObject(value)
+            else { return (.unavailable(mediaType: mediaType), caption) }
+            
+            let data = fields["data"]?.objectValue
+            let payload = data?["value"]?.objectValue ?? data
+
+            switch type {
+            case .operationRequest:
+                let availableOperations = payload?["supportedOperations"]?
+                    .arrayValue?.compactMap { (object) -> Operation.Info? in
+                        guard
+                            let description = object.objectValue?["operationDescription"]?.stringValue,
+                            let operation   = object.objectValue?["operation"]?.stringValue
+                        else { return nil }
+                                
+                        return Operation.Info(operation: operation, description: description)
+                    } ?? []
+                
+                return (.operation(requestId: requestId, .operationRequest(availableOperations)), caption)
+                
+            case .userInputRequest:
+                let message = payload?["message"]?.stringValue ?? ""
+                return (.operation(requestId: requestId, .userInputRequest(message: message)), caption)
+                
+            case .challengeRequestPort:
+                let message = payload?["message"]?.stringValue ?? ""
+                return (.operation(requestId: requestId, .challengeRequestPort(message: message)), caption)
+
+            case .otpRequest:
+                guard
+                    let challengeCode  = payload?["challengeCode"]?.stringValue,
+                    let expirationDate = payload?["expirationDate"]?.stringValue
+                else { return (unavailable, caption) }
+
+                return (.operation(requestId: requestId, .otpRequest(challengeCode: challengeCode, expirationDate: expirationDate)), caption)
+
+            case .paymentRequest:
+                let methods = payload?["methods"]?
+                    .arrayValue?.compactMap(\.stringValue) ?? []
+
+                return (.operation(requestId: requestId, .paymentRequest(methods: methods)), caption)
+            }
         case .unknown:
             return (.unsupported(mediaType: mediaType), caption)
         }
@@ -159,6 +232,7 @@ private enum PartMediaType {
     case callout
     case confirmation
     case unknown
+    case operation
 
     init(_ name: String?) {
         switch name {
@@ -169,6 +243,7 @@ private enum PartMediaType {
         case "application/vnd.indice.multiple-choice+json": self = .multipleChoice
         case "application/vnd.indice.callout+json": self = .callout
         case "application/vnd.indice.confirm+json": self = .confirmation
+        case "application/vnd.indice.function-call.request+json": self = .operation
         case let name?:
             guard let slash = name.firstIndex(of: "/") else {
                 self = .unknown
@@ -195,6 +270,7 @@ private enum PartMediaType {
             }
         }
     }
+    
 }
 
 /// Preserve literal prose verbatim. Only a whole data URI is decoded, and a

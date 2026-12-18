@@ -31,6 +31,7 @@ import AgentsModels
 protocol ChatSelectionResponder: AnyObject {
     func response(withMessage message: String)
     func score(_ score: MessageScore, messageId: DexChatMessage.ID)
+    func response<T>(requestId: String, value: T)
 }
 
 

@@ -137,17 +137,25 @@ final class SessionModel: ProcessorObject {
 
 
 extension SessionModel: ChatSelectionResponder {
-    
+        
     func response(withMessage message: String) {
         self.post(message: message)
     }
     
+    func response<T>(requestId: String, value: T) {
+        // FIXME: just make the call.
+    }
+    
     func post(message: String) {
-        guard isReady, !isSending else { return }
-        
         let request = ChatRequest(
             text: message,
             agentName: selectedAgent?.name)
+        
+        self.post(request: request)
+    }
+    
+    func post(request: ChatRequest) {
+        guard isReady, !isSending else { return }
         
         isSending = true
         streamError = nil

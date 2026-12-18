@@ -53,6 +53,7 @@ public struct ChatContentItemView: View, Equatable {
         case .multipleChoice: "multipleChoice"
         case .callout: "callout"
         case .confirmation: "confirmation"
+        case .operation: "operation"
         case .unsupported(let type): "unsupported - \(type, default: "no type provided")"
         case .unavailable(let type): "unavailable - \(type, default: "no type provided")"
         }
@@ -109,6 +110,11 @@ public struct ChatContentItemView: View, Equatable {
                     prompt: data.prompt,
                     positive: data.confirmText,
                     negative: data.cancelText)
+                
+            case .operation(let requestId, let operation):
+                ChatItem.OperationView(
+                    requestId: requestId,
+                    operation: operation)
                 
             case .unsupported(let mediaType):
                 ChatItem.UnavailableType(

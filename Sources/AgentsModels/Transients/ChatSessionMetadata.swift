@@ -8,14 +8,15 @@
 import Foundation
 
 /// Server metadata for the active conversation, separate from its live messages.
-/// Usage and message count describe the saved conversation, not local partial replies.
+/// Title, dates, message count and cumulative token totals come from the most recent
+/// conversation load. Completed turns update the question counters.
 public struct ChatSessionMetadata: Sendable, Equatable {
     public let id: UUID?
-    public let title: String?
+    public package(set) var title: String?
     public let createdAt: Date?
     public let lastActivityAt: Date?
     public let messageCount: Int?
-    public let usage: DexChatUsage?
+    public private(set) var usage: DexChatUsage?
 
     public init(
         id: UUID? = nil,
@@ -31,6 +32,19 @@ public struct ChatSessionMetadata: Sendable, Equatable {
         self.lastActivityAt = lastActivityAt
         self.messageCount = messageCount
         self.usage = usage
+    }
+
+    /// Returns whether the published session metadata changed.
+    package mutating func updateQuestionCounts(from turn: DexChatUsage) -> Bool {
+        guard turn.questionsUsedCount  != usage?.questionsUsedCount
+           || turn.questionsLimitCount != usage?.questionsLimitCount
+        else { return false }
+        
+        var updated = usage ?? DexChatUsage()
+        updated.questionsUsedCount  = turn.questionsUsedCount
+        updated.questionsLimitCount = turn.questionsLimitCount
+        usage = updated
+        return true
     }
 
     public init(conversation: DexConversation, chatID: UUID) {

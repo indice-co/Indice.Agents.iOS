@@ -10,6 +10,7 @@ import NetworkClient
 import NetworkStream
 import IdentityClient
 import AgentsClient
+import AgentsModels
 
 
 final class ChatClient: @unchecked Sendable {
@@ -57,7 +58,7 @@ final class ChatClient: @unchecked Sendable {
             configuration: .init(
                 baseURL: URL(string: "https://agents.indice.gr")!,
                 // userContext: .accessToken({ tokenStorage.authorization }),
-                userContext: .implicit,
+                userContext: .guestSession(.managed(PersistentGuestSession())),
                 options: .all,
             ),
             processorBuilder: { network })
@@ -88,5 +89,27 @@ final class ChatClient: @unchecked Sendable {
             code: code,
             codeVerifier: verifier,
             redirectUri: client.urls!.authorization!))
+    }
+}
+
+
+final actor PersistentGuestSession: GuestSessionStore {
+    
+    private let key = "guest_session"
+    
+    
+    func load() async throws -> GuestSession? {
+        try UserDefaults.standard.data(forKey: key).map {
+            try JSONDecoder().decode(GuestSession.self, from: $0)
+        }
+    }
+    
+    
+    func save(_ session: GuestSession) async throws {
+        UserDefaults.standard.set(try JSONEncoder().encode(session), forKey: key)
+    }
+    
+    func clear() async throws {
+        UserDefaults.standard.removeObject(forKey: key)
     }
 }
