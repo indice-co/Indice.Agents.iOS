@@ -144,18 +144,32 @@ public actor ChatSessionService {
 
     private func beginTurn(_ request: ChatRequest) async throws {
         guard !isSending else { throw AgentsError.turnInProgress }
+        // The server reads ChatRequest.Text from the first text part for structured turns.
+        let parts = request.parts ?? []
+        let textPart = parts.first(where: \.isText)
         guard
-            let text = request.text,
+            let text = textPart?.value ?? request.text,
             !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { throw AgentsError.invalidRequest("A message cannot be empty.") }
         
         isSending = true
         
+        // Keep attachment order in the local echo, but never render a structured reply as prose.
+        var visibleParts = parts.filter {
+            $0.isText
+            || $0.mediaType == .png
+            || $0.mediaType == .jpeg
+        }
+        
+        if textPart == nil {
+            visibleParts.insert(.markdown(text), at: 0)
+        }
+        
         let userMessage = DexChatMessage(
             messageId: UUID().uuidString,
             authorName: request.authorName,
             role: .user,
-            content: .init(parts: [.init(value: text, contentType: "text/markdown")]))
+            content: .init(parts: visibleParts))
         
         history.append(Message(value: userMessage))
         

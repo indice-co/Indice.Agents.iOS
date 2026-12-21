@@ -10,14 +10,99 @@ struct ChatContentTests {
         try #require(ChatContentMapper.items(for: .init(parts: [.init(value: value, contentType: type, name: name)])).first)
     }
 
+    @Test func knownAndFutureMediaTypesPreserveTheWireValue() throws {
+        let parts: [ChatMessagePart] = [
+            .init(value: "Hello", contentType: " TEXT/PLAIN; charset=UTF-8 "),
+            .init(value: "{}", contentType: "application/vnd.indice.future+json"),
+            .init(value: "data:image/avif;base64,AA==", contentType: "image/avif"),
+            .init(value: "**bold**", contentType: "text"),
+            .init(value: "Hello")
+        ]
+        let decoded = try APIJSON.decoder().decode([ChatMessagePart].self, from: APIJSON.encoder().encode(parts))
+        #expect(decoded == parts)
+        #expect(decoded[0].mediaType == .plainText)
+        #expect(decoded[1].mediaType == nil)
+        #expect(ChatContentMapper.items(for: .init(parts: decoded)).map(\.content) == [
+            .text("Hello"), .custom(decoded[1]),
+            .imageData(Data([0]), mediaType: "image/avif"), .markdown("**bold**"), .text("Hello")
+        ])
+    }
+
+    @Test func factoriesEncodeTypedValues() throws {
+        let jpeg = ChatMessagePart.jpeg(Data([0xFF, 0xD8, 0xFF]), name: "Photo")
+        #expect(jpeg == ChatMessagePart(value: "data:image/jpeg;base64,/9j/", contentType: "image/jpeg", name: "Photo"))
+        let json = try ChatMessagePart.json(["field": "a\nb"])
+        #expect(json == ChatMessagePart(value: #"{"field":"a\nb"}"#, contentType: "application/json"))
+        let confirmation = try ChatMessagePart.confirmationResponse("Yes", requestId: "id")
+        #expect(confirmation == ChatMessagePart(value: #""Yes""#, contentType: "application/vnd.indice.confirmation.response+json", requestId: "id"))
+
+        let parts: [ChatMessagePart] = try [
+            .multipleChoice(.init(options: ["A", "B"])),
+            .callout(.init(text: "Note")),
+            .confirmation(.init(prompt: "Continue?"))
+        ]
+        #expect(ChatContentMapper.items(for: .init(parts: parts)).map(\.content) == [
+            .multipleChoice(.init(options: ["A", "B"])), .callout(.init(text: "Note")),
+            .confirmation(.init(prompt: "Continue?"))
+        ])
+    }
+
+    @Test func functionCallRequestMapsToAnOperation() throws {
+        let part = ChatMessagePart(
+            value: #"{"data":{"value":{"methods":["Cash","Card"]}}}"#,
+            contentType: "Application/Vnd.Indice.Function-Call.Request+Json; charset=utf-8",
+            requestId: "call-1", name: "PaymentRequest")
+        #expect(part.mediaType == .functionCallRequest)
+        let item = try #require(ChatContentMapper.items(for: .init(parts: [part])).first)
+        #expect(item.content == .operation(requestId: "call-1", .paymentRequest(methods: ["Cash", "Card"])))
+    }
+
+    @Test func operationRepliesEncodeOnlyTheAssociatedModelAndCorrelateBothParts() throws {
+        let cases: [(AgentsClient::Operation.Response, String, [String: String])] = [
+            (.operationRequest(info: .init(operation: "pickup", description: "Service pickup")), "pickup", ["selectedOperation": "pickup"]),
+            (.userInputRequest(inputMessage: "A\"B"), "A\"B", ["inputMessage": "A\"B"]),
+            (.challengeRequestPort(userInput: "answer"), "answer", ["userInput": "answer"]),
+            (.otpRequest(challengeCode: "challenge", otp: "001234"), "001234", ["challengeCode": "challenge", "otp": "001234"]),
+            (.paymentRequest(method: "Card"), "Card", ["method": "Card"])
+        ]
+        let requestId = "call-1:checkpoint-2"
+        for (response, text, expected) in cases {
+            let request = try ChatRequest.operationResponse(response, requestId: requestId, agentName: "operator")
+            let decoded = try APIJSON.decoder().decode(ChatRequest.self, from: APIJSON.encoder().encode(request))
+            #expect(decoded.agentName == "operator")
+            #expect(decoded.text == nil)
+            let parts = try #require(decoded.parts)
+            #expect(parts.map(\.contentType) == ["text/plain", "application/vnd.indice.function-call.response+json"])
+            #expect(parts.map(\.requestId) == [requestId, requestId])
+            #expect(parts.first?.value == text)
+            let json = try #require(parts.last?.value)
+            #expect(try APIJSON.decoder().decode([String: String].self, from: Data(json.utf8)) == expected)
+        }
+    }
+
+    @Test func operationDisplayTextOnlyChangesTheVisiblePart() throws {
+        let reply = AgentsClient::Operation.Response.operationRequest(.init(selectedOperation: "PICKUP"))
+        let request = try ChatRequest.operationResponse(
+            reply, requestId: "call:checkpoint", displayText: "Service pickup", agentName: "operator"
+        )
+        #expect(request.agentName == "operator")
+        #expect(request.text == nil)
+        let parts = try #require(request.parts)
+        #expect(parts.map(\.mediaType) == [.plainText, .functionCallResponse])
+        #expect(parts.map(\.requestId) == ["call:checkpoint", "call:checkpoint"])
+        #expect(parts.first?.value == "Service pickup")
+        let json = try #require(parts.last?.value)
+        #expect(try APIJSON.decoder().decode(OperationResponse.self, from: Data(json.utf8)).selectedOperation == "PICKUP")
+    }
+
     @Test func mixedMessagePreservesPartOrderAndProseOnlyConvenience() throws {
         let html = "<section><h3>Γεια 👋</h3><p>A card</p></section>"
         let rawHTML = "data:text/html;base64," + Data(html.utf8).base64EncodedString()
-        let raw = DexChatMessage(role: .assistant, content: .init(parts: [
-            .init(value: "First", contentType: "text/plain"),
-            .init(value: rawHTML, contentType: "text/html"),
-            .init(value: "data:image/png;base64," + png, contentType: "image/png", name: "Pixel"),
-            .init(value: "**Last**", contentType: "text/markdown")
+        let raw = DexChatMessage(messageId: nil, role: .assistant, content: .init(parts: [
+            .plainText("First"),
+            .html(rawHTML),
+            .png(try #require(Data(base64Encoded: png)), name: "Pixel"),
+            .markdown("**Last**")
         ]))
         let message = ChatSessionService.Message(value: raw)
         #expect(message.items.map(\.id) == [0, 1, 2, 3])
@@ -26,7 +111,7 @@ struct ChatContentTests {
         #expect(message.items[2].content == .imageData(try #require(Data(base64Encoded: png)), mediaType: "image/png"))
         #expect(message.items[2].caption == "Pixel")
         #expect(message.items[3].content == .markdown("**Last**"))
-        #expect(message.text == "First**Last**")
+        #expect(message.text == "First\n**Last**")
         #expect(message.value == raw) // Raw API values remain untouched.
         #expect(!message.text.contains("base64"))
     }
@@ -72,7 +157,7 @@ struct ChatContentTests {
     }
 
     @Test func vendorComponentsExposeTypedPayloadsInMessageOrder() throws {
-        let raw = DexChatMessage(content: .init(parts: [
+        let raw = DexChatMessage(messageId: nil, content: .init(parts: [
             .init(value: "Choose next", contentType: "text/plain"),
             .init(value: #"{"options":[" One ","Two"]}"#, contentType: " APPLICATION/VND.INDICE.MULTIPLE-CHOICE+JSON; charset=utf-8 "),
             .init(value: #"{"severity":"warning","title":"Careful","text":"First line\nSecond line"}"#, contentType: "application/vnd.indice.callout+json", name: "Notice"),
@@ -127,7 +212,7 @@ struct ChatContentTests {
         for value in ["{}", #"{"text":"  "}"#, #"{"text":42}"#] {
             #expect(try item(value, type: "application/vnd.indice.callout+json").content == .unavailable(mediaType: "application/vnd.indice.callout+json"))
         }
-        var message = ChatSessionService.Message(value: .init(content: .init(parts: [
+        var message = ChatSessionService.Message(value: .init(messageId: nil, content: .init(parts: [
             .init(value: #"{"options":["One""#, contentType: "application/vnd.indice.multiple-choice+json")
         ])), delivery: .streaming)
         let id = message.items[0].id
@@ -152,14 +237,14 @@ struct ChatContentTests {
         let prose = "The syntax is data:text/html;base64,... in a data URI."
         #expect(try item(prose, type: "text/plain").content == .text(prose))
         #expect(try item(prose, type: "text/markdown").content == .markdown(prose))
-        #expect(try item("{\"key\":\"value\"}", type: "application/vnd.indice.future+json").content == .unsupported(mediaType: "application/vnd.indice.future+json"))
+        #expect(try item("{}", type: "application/json").content == .unsupported(mediaType: "application/json"))
         #expect(try item("data:application/pdf;base64,AA==").content == .unsupported(mediaType: "application/pdf"))
         #expect(ChatContentMapper.items(for: nil).isEmpty)
     }
 
     @Test func streamingUpdatesKeepItemIdentityAndReclassifyCompletedPayloads() throws {
         let value = "data:text/html;base64," + Data("<h3>Card</h3>".utf8).base64EncodedString()
-        var message = ChatSessionService.Message(value: .init(content: .init(parts: [
+        var message = ChatSessionService.Message(value: .init(messageId: nil, content: .init(parts: [
             .init(value: "Hello", contentType: "text/markdown"),
             .init(value: "data:text/html;base64,PG", contentType: "text/html")
         ])), delivery: .streaming)
@@ -173,6 +258,6 @@ struct ChatContentTests {
         message.value.content?.parts?.append(.init(value: "After", contentType: "text/plain"))
         #expect(message.items[1] == htmlItem)
         #expect(message.items.map(\.id) == [0, 1, 2])
-        #expect(message.text == "Hello thereAfter")
+        #expect(message.text == "Hello there\nAfter")
     }
 }

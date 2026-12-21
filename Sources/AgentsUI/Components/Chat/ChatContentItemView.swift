@@ -53,6 +53,11 @@ public struct ChatContentItemView: View, Equatable {
         case .multipleChoice: "multipleChoice"
         case .callout: "callout"
         case .confirmation: "confirmation"
+        case .clientFunction: "clientFunction"
+        case .file: "file"
+        case .stripePayment: "stripePayment"
+        case .vivaPayment: "vivaPayment"
+        case .custom: "custom"
         case .operation: "operation"
         case .unsupported(let type): "unsupported - \(type, default: "no type provided")"
         case .unavailable(let type): "unavailable - \(type, default: "no type provided")"
@@ -116,15 +121,18 @@ public struct ChatContentItemView: View, Equatable {
                     requestId: requestId,
                     operation: operation)
                 
-            case .unsupported(let mediaType):
-                ChatItem.UnavailableType(
-                    isLoading: false,
-                    mediaType: mediaType)
-                
-            case .unavailable(let mediaType):
-                ChatItem.UnavailableType(
-                    isLoading: false,
-                    mediaType: mediaType)
+            case .clientFunction:
+                placeholder(.clientFunction)
+            case .file:
+                placeholder(.file)
+            case .stripePayment:
+                placeholder(.stripePayment)
+            case .vivaPayment:
+                placeholder(.vivaPayment)
+            case .custom(let part):
+                ChatItem.UnavailableType(isLoading: false, mediaType: part.normalizedContentType)
+            case .unsupported(let mediaType), .unavailable(let mediaType):
+                ChatItem.UnavailableType(isLoading: false, mediaType: mediaType)
             }
             
             if let caption = item.caption {
@@ -133,6 +141,10 @@ public struct ChatContentItemView: View, Equatable {
                     .foregroundStyle(.secondary)
             }
         }
+    }
+
+    private func placeholder(_ type: ChatMessagePart.MediaType) -> some View {
+        ChatItem.UnavailableType(isLoading: false, mediaType: type.rawValue)
     }
 }
 
@@ -217,10 +229,10 @@ enum ChatItem {
         let isStreaming: Bool
         
         var body: some View {
-            if mediaType == "image/svg+xml" {
+            if ChatMessagePart.MediaType(rawValue: mediaType) == .svg {
                 // UIKit does not decode SVG. In an <img>, WebKit renders SVG
                 // as an image; the embedded document's scripts stay disabled.
-                ChatHTMLView(html: "<img alt=\"\" src=\"data:image/svg+xml;base64,\(data.base64EncodedString())\">")
+                ChatHTMLView(html: "<img alt=\"\" src=\"data:\(mediaType);base64,\(data.base64EncodedString())\">")
             } else if let image = NativeImage(data: data) {
                 IntrinsicImage(
                     image: SwiftUI.Image(nativeImage: image),

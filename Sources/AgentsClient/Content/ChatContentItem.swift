@@ -22,14 +22,18 @@ public struct ChatContentItem: Sendable, Equatable, Identifiable {
         case multipleChoice(MultipleChoice)
         case callout(Callout)
         case confirmation(Confirmation)
-        /// Retained as a distinct item so a consumer can provide another renderer.
+        case clientFunction(ClientFunction)
+        case file(FileReference)
+        case stripePayment(StripePayment)
+        case vivaPayment(VivaPayment)
+        case operation(requestId: String, _ operation: Operation)
+        /// The original part for an unknown media type or a complete request with an unknown operation name.
+        case custom(ChatMessagePart)
+        /// A recognized format without a renderer.
         case unsupported(mediaType: String?)
         /// A known content kind whose payload cannot currently be decoded. During
         /// streaming this may be temporary; encoded payloads never become prose.
         case unavailable(mediaType: String?)
-        
-        
-        case operation(requestId: String, _ operation: Operation)
     }
 }
 
@@ -106,11 +110,8 @@ public enum ChatContentMapper {
     }
 
     private static func classify(_ part: ChatMessagePart) -> (content: ChatContentItem.Content, caption: String?) {
-        let type = part.contentType?
-            .split(separator: ";", maxSplits: 1)
-            .first.map(String.init)
-        
-        let mediaType = nonempty(type)?.lowercased()
+        let type = part.mediaType
+        let mediaType = type?.rawValue ?? part.normalizedContentType
         let caption = nonempty(part.name)
         let unavailable = ChatContentItem.Content.unavailable(mediaType: mediaType)
         
@@ -118,95 +119,137 @@ public enum ChatContentMapper {
             return (unavailable, caption)
         }
 
-        switch PartMediaType(mediaType) {
-        case .text(let format):
-            switch PartValue(value) {
-            case .literal(let text): return (format.content(text), caption)
-            case .dataURI(let uri):  return (uri.content, caption)
-            case nil:                return (unavailable, caption)
-            }
+        func decode<T: Decodable>(_ type: T.Type) -> T? {
+            try? APIJSON.decoder().decode(type, from: Data(value.utf8))
+        }
 
-        case .image:
-            return (imageContent(value, declaredType: mediaType), caption)
-
+        switch type {
         case .imageReference:
-            guard let image = try? JSONDecoder().decode(ImageReference.self, from: Data(value.utf8)),
+            guard let image = decode(ImageReference.self),
                   let uri = image.uri ?? image.url else { return (unavailable, caption) }
             return (imageContent(uri, declaredType: nil), nonempty(image.caption) ?? nonempty(image.alt) ?? caption)
 
         case .multipleChoice:
-            guard let fields = jsonObject(value) else { return (unavailable, caption) }
+            guard let fields = decode([String: JSONValue].self) else { return (unavailable, caption) }
             let options = fields["options"]?.arrayValue?.compactMap(payloadString) ?? []
             return (.multipleChoice(.init(options: options)), caption)
 
         case .callout:
-            guard let fields = jsonObject(value), let text = payloadString(fields["text"]) else {
+            guard let fields = decode([String: JSONValue].self), let text = payloadString(fields["text"]) else {
                 return (unavailable, caption)
             }
             let severity = payloadString(fields["severity"]).flatMap(Callout.Severity.init(rawValue:)) ?? .info
             return (.callout(.init(severity: severity, title: payloadString(fields["title"]), text: text)), caption)
 
         case .confirmation:
-            guard let fields = jsonObject(value) else { return (unavailable, caption) }
+            guard let fields = decode([String: JSONValue].self) else { return (unavailable, caption) }
             let confirmation = Confirmation(
                 prompt: payloadString(fields["prompt"]),
                 confirmText: payloadString(fields["confirmText"]) ?? "Yes",
                 cancelText: payloadString(fields["cancelText"]) ?? "No")
             return (.confirmation(confirmation), caption)
 
-        case .operation:
-            guard
-                let type = part.name.flatMap(OperationName.init(rawValue:)),
-                let requestId = part.requestId,
-                let fields = jsonObject(value)
-            else { return (.unavailable(mediaType: mediaType), caption) }
-            
-            let data = fields["data"]?.objectValue
-            let payload = data?["value"]?.objectValue ?? data
-
-            switch type {
-            case .operationRequest:
-                let availableOperations = payload?["supportedOperations"]?
-                    .arrayValue?.compactMap { (object) -> Operation.Info? in
-                        guard
-                            let description = object.objectValue?["operationDescription"]?.stringValue,
-                            let operation   = object.objectValue?["operation"]?.stringValue
-                        else { return nil }
-                                
-                        return Operation.Info(operation: operation, description: description)
-                    } ?? []
-                
-                return (.operation(requestId: requestId, .operationRequest(availableOperations)), caption)
-                
-            case .userInputRequest:
-                let message = payload?["message"]?.stringValue ?? ""
-                return (.operation(requestId: requestId, .userInputRequest(message: message)), caption)
-                
-            case .challengeRequestPort:
-                let message = payload?["message"]?.stringValue ?? ""
-                return (.operation(requestId: requestId, .challengeRequestPort(message: message)), caption)
-
-            case .otpRequest:
-                guard
-                    let challengeCode  = payload?["challengeCode"]?.stringValue,
-                    let expirationDate = payload?["expirationDate"]?.stringValue
-                else { return (unavailable, caption) }
-
-                return (.operation(requestId: requestId, .otpRequest(challengeCode: challengeCode, expirationDate: expirationDate)), caption)
-
-            case .paymentRequest:
-                let methods = payload?["methods"]?
-                    .arrayValue?.compactMap(\.stringValue) ?? []
-
-                return (.operation(requestId: requestId, .paymentRequest(methods: methods)), caption)
+        case .clientFunction:
+            guard let name = part.name, nonempty(name) != nil else { return (unavailable, caption) }
+            if name == ClientFunction.showWeatherName {
+                guard let report = decode(WeatherReport.self), nonempty(report.city) != nil else {
+                    return (unavailable, caption)
+                }
+                return (.clientFunction(.showWeather(report)), caption)
             }
-        case .unknown:
-            return (.unsupported(mediaType: mediaType), caption)
+            guard let arguments = decode(JSONValue.self) else { return (unavailable, caption) }
+            return (.clientFunction(.custom(name: name, arguments: arguments)), caption)
+
+        case .file:
+            guard let file = decode(FileReference.self), nonempty(file.fileName) != nil, file.length >= 0 else {
+                return (unavailable, caption)
+            }
+            return (.file(file), caption)
+
+        case .stripePayment:
+            guard let payment = decode(StripePayment.self), nonempty(payment.caseId) != nil else {
+                return (unavailable, caption)
+            }
+            return (.stripePayment(payment), caption)
+
+        case .vivaPayment:
+            guard let payment = decode(VivaPayment.self), nonempty(payment.caseId) != nil else {
+                return (unavailable, caption)
+            }
+            return (.vivaPayment(payment), caption)
+
+        case .functionCallRequest:
+            guard let name = part.name, nonempty(name) != nil,
+                  let requestId = part.requestId, nonempty(requestId) != nil,
+                  let fields = decode([String: JSONValue].self) else { return (unavailable, caption) }
+            guard let knownName = OperationName(rawValue: name) else { return (.custom(part), caption) }
+            guard let operation = operation(knownName, fields: fields) else { return (unavailable, caption) }
+            return (.operation(requestId: requestId, operation), caption)
+
+        default:
+            if mediaType?.hasPrefix("image/") == true {
+                return (imageContent(value, declaredType: mediaType), caption)
+            }
+            if type == nil, let mediaType, mediaType != "text" {
+                return (.custom(part), caption)
+            }
+            guard let format = TextFormat(type, name: mediaType) else {
+                return (.unsupported(mediaType: mediaType), caption)
+            }
+            switch PartValue(value) {
+            case .literal(let text): return (format.content(text), caption)
+            case .dataURI(let uri):  return (uri.content, caption)
+            case nil:                return (unavailable, caption)
+            }
         }
     }
 
-    private static func jsonObject(_ value: String) -> [String: JSONValue]? {
-        try? JSONDecoder().decode([String: JSONValue].self, from: Data(value.utf8))
+    private static func operation(_ name: OperationName, fields: [String: JSONValue]) -> Operation? {
+        // History can contain the payload directly, under data, or under data.value.
+        let payload: [String: JSONValue]
+        if let data = fields[field: "data"] {
+            guard let object = data.objectValue else { return nil }
+            if let value = object[field: "value"] {
+                guard let nested = value.objectValue else { return nil }
+                payload = nested
+            } else {
+                payload = object
+            }
+        } else {
+            payload = fields
+        }
+
+        switch name {
+        case .operationRequest:
+            guard let choices = payload[field: "supportedOperations"]?.arrayValue else { return nil }
+            var options: [Operation.Info] = []
+            for choice in choices {
+                guard let fields = choice.objectValue,
+                      let code = payloadString(fields[field: "operation"]),
+                      let label = payloadString(fields[field: "operationDescription"]) else { return nil }
+                options.append(.init(operation: code, description: label))
+            }
+            return .operationRequest(options)
+
+        case .userInputRequest:
+            guard let message = payloadString(payload[field: "message"]) else { return nil }
+            return .userInputRequest(message: message)
+
+        case .challengeRequestPort:
+            guard let message = payloadString(payload[field: "message"]) else { return nil }
+            return .challengeRequestPort(message: message)
+
+        case .otpRequest:
+            guard let code = payloadString(payload[field: "challengeCode"]),
+                  let expiration = payloadString(payload[field: "expirationDate"]) else { return nil }
+            return .otpRequest(challengeCode: code, expirationDate: expiration)
+
+        case .paymentRequest:
+            guard let choices = payload[field: "methods"]?.arrayValue else { return nil }
+            let methods = choices.compactMap(payloadString)
+            guard methods.count == choices.count else { return nil }
+            return .paymentRequest(methods: methods)
+        }
     }
 
     private static func payloadString(_ value: JSONValue?) -> String? {
@@ -227,7 +270,7 @@ public enum ChatContentMapper {
                   url.user == nil, url.password == nil else { return .unavailable(mediaType: declaredType) }
             return .imageURL(url)
         case .dataURI(let uri):
-            guard case .image = PartMediaType(uri.mediaType) else { return .unavailable(mediaType: declaredType) }
+            guard uri.mediaType.hasPrefix("image/") else { return .unavailable(mediaType: declaredType) }
             return .imageData(uri.data, mediaType: uri.mediaType)
         case nil:
             return .unavailable(mediaType: declaredType)
@@ -251,53 +294,39 @@ public enum ChatContentMapper {
     }
 }
 
-private enum PartMediaType {
-    case text(TextFormat)
-    case image
-    case imageReference
-    case multipleChoice
-    case callout
-    case confirmation
-    case unknown
-    case operation
+private extension Dictionary where Key == String, Value == JSONValue {
+    /// Workflow requests use both camelCase and PascalCase field names.
+    subscript(field key: String) -> JSONValue? {
+        self[key] ?? self[key.prefix(1).uppercased() + key.dropFirst()]
+    }
+}
 
-    init(_ name: String?) {
-        switch name {
-        case nil, "text/plain": self = .text(.plain)
-        case "text", "text/markdown": self = .text(.markdown)
-        case "text/html": self = .text(.html)
-        case "application/vnd.indice.image+json": self = .imageReference
-        case "application/vnd.indice.multiple-choice+json": self = .multipleChoice
-        case "application/vnd.indice.callout+json": self = .callout
-        case "application/vnd.indice.confirm+json": self = .confirmation
-        case "application/vnd.indice.function-call.request+json": self = .operation
-        case let name?:
-            guard let slash = name.firstIndex(of: "/") else {
-                self = .unknown
-                return
-            }
-            switch name[..<slash] {
-            case "image": self = .image
-            case "text": self = .text(.unsupported(name))
-            default: self = .unknown
-            }
+/// Applies the same text rendering rules to message parts and embedded data URIs.
+private enum TextFormat {
+    case plain, markdown, html
+    case unsupported(String)
+
+    init?(_ type: ChatMessagePart.MediaType?, name: String?) {
+        switch type {
+        case .plainText: self = .plain
+        case .markdown: self = .markdown
+        case .html: self = .html
+        default:
+            guard let name else { self = .plain; return }
+            if name == "text" { self = .markdown }
+            else if name.hasPrefix("text/") { self = .unsupported(name) }
+            else { return nil }
         }
     }
 
-    enum TextFormat {
-        case plain, markdown, html
-        case unsupported(String)
-
-        func content(_ text: String) -> ChatContentItem.Content {
-            switch self {
-            case .plain: .text(text)
-            case .markdown: .markdown(text)
-            case .html: .html(text)
-            case .unsupported(let type): .unsupported(mediaType: type)
-            }
+    func content(_ text: String) -> ChatContentItem.Content {
+        switch self {
+        case .plain: .text(text)
+        case .markdown: .markdown(text)
+        case .html: .html(text)
+        case .unsupported(let type): .unsupported(mediaType: type)
         }
     }
-    
 }
 
 /// Preserve literal prose verbatim. Only a whole data URI is decoded, and a
@@ -338,7 +367,7 @@ private struct DataURI {
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
         
-        mediaType = declared.isEmpty ? "text/plain" : declared
+        mediaType = declared.isEmpty ? ChatMessagePart.MediaType.plainText.rawValue : declared
         
         let parameters = header
             .dropFirst()
@@ -374,13 +403,12 @@ private struct DataURI {
     }
 
     var content: ChatContentItem.Content {
-        switch PartMediaType(mediaType) {
-        case .text(.unsupported) : .unsupported(mediaType: mediaType)
-        case .text(let format)   :
-            text.map { format.content($0) }
-            ?? .unavailable(mediaType: mediaType)
-        case .image              : .imageData(data, mediaType: mediaType)
-        default                  : .unsupported(mediaType: mediaType)
+        if mediaType.hasPrefix("image/") {
+            return .imageData(data, mediaType: mediaType)
+        }
+        switch TextFormat(.init(rawValue: mediaType), name: mediaType) {
+        case nil, .unsupported: return .unsupported(mediaType: mediaType)
+        case let format?: return text.map(format.content) ?? .unavailable(mediaType: mediaType)
         }
     }
 

@@ -116,6 +116,33 @@ flushes immediately. Cancellation and disconnection also preserve changes that
 have not reached a presentation tick. Timer tasks finish before terminal state
 is published, so they cannot overwrite completion or a later turn.
 
+## Building chat parts
+
+Use the `ChatMessagePart` factories to pair each payload with its media type.
+For a multipart request, put the prompt in one text part. The session reads it
+from there when `ChatRequest.text` is omitted.
+
+```swift
+let request = ChatRequest(parts: [
+    .plainText("What is on this receipt?"),
+    .jpeg(receiptData, name: "Receipt")
+])
+try await conversation.sendStream(request: request)
+```
+
+For an operation, pass the original request ID and a typed response.
+`operationResponse` creates both the visible text and the JSON result with
+the same request ID.
+
+```swift
+let reply = try ChatRequest.operationResponse(.paymentRequest(method: "Card"), requestId: requestId)
+try await conversation.sendStream(request: reply)
+```
+
+On both requests and responses, `part.mediaType` resolves known
+`ChatMessagePart.MediaType` values. `part.contentType` retains the exact string,
+including parameters and types introduced by newer servers.
+
 ## Rendering message content
 
 Use each service message's `items` array to render the ordered `content.parts`.
@@ -133,7 +160,13 @@ for item in message.items {
     case .multipleChoice(let choice): /* choice.options */ break
     case .callout(let callout): /* callout.severity, title, text */ break
     case .confirmation(let confirmation): /* prompt, confirmText, cancelText */ break
-    case .unsupported(let mediaType): /* custom component or placeholder */ break
+    case .operation(let requestId, let operation): /* present the operation and correlate its reply */ break
+    case .clientFunction(let function): /* .showWeather(report) or .custom(name:arguments:) */ break
+    case .file(let file): /* file.fileName, file.contentType, file.length */ break
+    case .stripePayment(let payment): /* StripePayment with an optional PaymentSession */ break
+    case .vivaPayment(let payment): /* VivaPayment with an optional PaymentSession */ break
+    case .custom(let part): /* original part for a future media type or operation name */ break
+    case .unsupported(let mediaType): /* recognized format without a renderer */ break
     case .unavailable(let mediaType): /* loading/error placeholder */ break
     }
 }
@@ -161,8 +194,17 @@ host-provided UIs. When implementing selection actions, send the chosen label
 verbatim as the next user message.
 The mapper matches the web defaults: unknown callout severity becomes `info`,
 confirmation labels default to Yes/No, and blank/non-string options are ignored.
-Other custom media types produce an unsupported-content placeholder. Original
-values remain available in `message.value.content?.parts`, indexed by `item.id`.
+
+Client functions, file references, and Stripe and Viva payments decode into models.
+The built-in view shows a placeholder for these parts. It does not execute functions,
+download files, or initiate checkout. For previews use `message.text`. Raw payloads
+in `message.value` and `DexChatResponse.text` can include payment session secrets.
+
+An unfamiliar media type or a complete function call request with an unfamiliar
+operation name produces `.custom(ChatMessagePart)`. The part retains the original
+content type and parameters, name, request ID, and value. Incomplete requests stay
+`.unavailable` until the stream supplies the missing data. Unknown display functions
+stay within `.clientFunction` and carry their arguments as `JSONValue`.
 
 ## Moving SSE support into NetworkClient later
 

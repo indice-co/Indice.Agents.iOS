@@ -7,6 +7,35 @@ import Testing
 
 @MainActor
 struct ChatSessionMetadataTests {
+    @Test func multipartRequestPreservesVisibleAttachmentsInOrder() async throws {
+        let api = MetadataAPI()
+        let service = ChatService(sessionStore: nil, repository: .init(endpoint: api.url, client: api))
+        let session = try await service.chat(id: api.id)
+        let image = ChatMessagePart.png(Data([0x89, 0x50, 0x4E, 0x47]), name: "Receipt")
+        let prompt = ChatMessagePart.plainText("Read this receipt")
+        try await session.send(request: .init(parts: [image, prompt]))
+
+        let lastUser = session.messages.value.last(where: \.isUserMessage)
+        #expect(lastUser?.value.content?.parts == [image, prompt])
+    }
+
+    @Test(arguments: [false, true])
+    func operationReplySendsBothPartsAndOnlyDisplaysTheAnswer(streaming: Bool) async throws {
+        let api = MetadataAPI()
+        let service = ChatService(sessionStore: nil, repository: .init(endpoint: api.url, client: api))
+        let session = try await service.chat(id: api.id)
+        let request = try ChatRequest.operationResponse(.paymentRequest(method: "Card"), requestId: "call-1")
+
+        if streaming { try await session.sendStream(request: request) }
+        else { try await session.send(request: request) }
+
+        let body = try #require(api.lastPostBody)
+        #expect(try APIJSON.decoder().decode(ChatRequest.self, from: body) == request)
+        let lastUser = session.messages.value.last(where: \.isUserMessage)
+        let user = try #require(lastUser)
+        #expect(user.items.map(\.content) == [.text("Card")])
+    }
+
     @Test(arguments: [false, true], [false, true])
     func newChatsLoadTheirTitleOnceAndOpenedChatsReuseIt(streaming: Bool, existing: Bool) async throws {
         let api = MetadataAPI()
@@ -92,6 +121,8 @@ private final class MetadataAPI: AgentsClient.NetworkProcessor, @unchecked Senda
     let failDetail: Bool
     private let lock = NSLock()
     private var requests: [String] = []
+    private var postBody: Data?
+    var lastPostBody: Data? { lock.withLock { postBody } }
     var methods: [String] { lock.withLock { requests } }
 
     init(usage: String = #"{"totalTokenCount":15,"questionsUsedCount":4,"questionsLimitCount":10}"#, failDetail: Bool = false) {
@@ -100,7 +131,10 @@ private final class MetadataAPI: AgentsClient.NetworkProcessor, @unchecked Senda
     }
 
     private func record(_ request: URLRequest) -> HTTPURLResponse {
-        lock.withLock { requests.append(request.httpMethod ?? "") }
+        lock.withLock {
+            requests.append(request.httpMethod ?? "")
+            if request.httpMethod == "POST" { postBody = request.httpBody }
+        }
         return HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
     }
 
