@@ -385,64 +385,18 @@ enum ChatItem {
     struct MultipleChoices: View {
         
         @Environment(\.chatResponder) private var chatResponder
-        @Environment(\.agentsUITheme) private var theme
         
         @State private var selected: String?
         
         let options: [String]
         
-        private var canSubmit: Bool {
-            guard let selected else {
-                return false
-            }
-            
-            return options.contains(selected)
-        }
-        
-        func selectResponse(_ option: String) {
-            if selected == option {
-                selected = nil
-            } else {
-                selected = option
-            }
-        }
-        
-        func submit() {
-            guard let selected else { return }
-            
-            chatResponder?.response(withMessage: selected)
-        }
-        
         var body: some View {
-            VStack(alignment: .leading, spacing: 12) {
-                ForEach(options, id: \.self) { option in
-                    Button(action: { selectResponse(option) }) {
-                        HStack(alignment: .firstTextBaseline) {
-                            let isSelected = option == selected
-                            
-                            SwiftUI
-                                .Image(systemName: isSelected ? "record.circle" : "circle")
-                                .foregroundStyle(isSelected ? theme.primaryColor : .primary)
-                            
-                            Text(option)
-                        }
-                        .padding(.vertical, 4)
-                    }
-                }
-                .buttonStyle(.plain)
- 
-                Button(action: submit) {
-                    Text(.screen(.session(.multipleChoiceCTA)))
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyleGlassOrFallback()
-                .padding(.top, 6)
-                .disabled(!canSubmit)
-            }
+            ChoiceList(
+                selected: $selected,
+                options: options,
+                onSubmit: { chatResponder?.response(withMessage: $0) },
+                itemView: { Text($0) })
             .disabled(chatResponder == nil)
-            .padding()
-            .background(.background.quinaryOrSelf(), in: .rect(cornerRadius: 12))
-            
         }
     }
 }

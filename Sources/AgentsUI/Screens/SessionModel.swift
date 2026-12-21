@@ -142,7 +142,7 @@ extension SessionModel: ChatSelectionResponder {
         self.post(message: message)
     }
     
-    func response<T>(requestId: String, value: T) {
+    func response(requestId: String, value: AgentsClient::Operation.Response) {
         // FIXME: just make the call.
     }
     

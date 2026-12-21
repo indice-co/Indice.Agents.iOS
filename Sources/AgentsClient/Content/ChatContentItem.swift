@@ -41,11 +41,11 @@ public enum OperationName: String, Sendable, Equatable {
     case paymentRequest       = "PaymentRequest"
 }
 
-public enum Operation: Sendable, Equatable {
+public enum Operation: Sendable, Equatable, Hashable {
     
-    public struct Info: Sendable, Equatable {
-        let operation: String
-        let description: String
+    public struct Info: Sendable, Equatable, Hashable {
+        public let operation: String
+        public let description: String
     }
     
     case operationRequest([Info])
@@ -55,6 +55,33 @@ public enum Operation: Sendable, Equatable {
     case paymentRequest(methods: [String])
     
     
+    public enum Response: Sendable, Equatable, Hashable {
+        case operationRequest(OperationResponse)
+        case userInputRequest(UserResponse)
+        case challengeRequestPort(ChallengeResponse)
+        case otpRequest(OtpResponse)
+        case paymentRequest(PaymentResponse)
+        
+        public static func operationRequest(info: Info) -> Self {
+            .operationRequest(.init(selectedOperation: info.operation))
+        }
+        
+        public static func userInputRequest(inputMessage: String) -> Self {
+            .userInputRequest(.init(inputMessage: inputMessage))
+        }
+        
+        public static func challengeRequestPort(userInput: String) -> Self {
+            .challengeRequestPort(.init(userInput: userInput))
+        }
+        
+        public static func otpRequest(challengeCode: String, otp: String) -> Self {
+            .otpRequest(.init(challengeCode: challengeCode, otp: otp))
+        }
+        
+        public static func paymentRequest(method: String) -> Self {
+            .paymentRequest(.init(method: method))
+        }
+    }
 }
 
 /// Maps API parts to view-independent content. It performs no networking and does

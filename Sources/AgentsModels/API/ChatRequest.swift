@@ -3,31 +3,28 @@ import Foundation
 /// Raw API payload from agents.json: `ChatRequest`.
 public struct ChatRequest: APIModel, Hashable {
     public var text: String?
+    public var parts: [ChatMessagePart]?
     public var authorName: String?
     public var agentName: String?
+    public var topic: ChatTopic?
 
     public init(
         text: String? = nil,
+        parts: [ChatMessagePart]? = nil,
         authorName: String? = nil,
-        agentName: String? = nil
+        agentName: String? = nil,
+        topic: ChatTopic? = nil
     ) {
         self.text = text
+        self.parts = parts
         self.authorName = authorName
         self.agentName = agentName
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case text, authorName, agentName
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        text = try container.decodeIfPresent(String.self, forKey: .text)
-        authorName = try container.decodeIfPresent(String.self, forKey: .authorName)
-        agentName = try container.decodeIfPresent(String.self, forKey: .agentName)
+        self.topic = topic
     }
 }
 
-extension ChatRequest: ExpressibleByStringLiteral {
-    public init(stringLiteral value: String) { self.init(text: value) }
-}
+// extension ChatRequest: ExpressibleByStringLiteral {
+//     public init(stringLiteral value: String) {
+//         self.init(text: value)
+//     }
+// }

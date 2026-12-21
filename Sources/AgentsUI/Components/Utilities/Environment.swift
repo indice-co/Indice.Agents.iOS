@@ -26,12 +26,15 @@ extension EnvironmentValues {
 }
 
 
-import AgentsModels
+
+import struct AgentsModels.DexChatMessage
+import enum   AgentsModels.MessageScore
+import enum   AgentsClient.Operation
 
 protocol ChatSelectionResponder: AnyObject {
     func response(withMessage message: String)
     func score(_ score: MessageScore, messageId: DexChatMessage.ID)
-    func response<T>(requestId: String, value: T)
+    func response(requestId: String, value: AgentsClient::Operation.Response)
 }
 
 

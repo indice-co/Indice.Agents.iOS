@@ -43,7 +43,7 @@ public actor ChatSessionService {
         repository: ChatRepository,
         chatID: UUID?,
         conversation: DexConversation? = nil,
-        streamUpdateInterval: TimeInterval = 0.050 /* 50 milliseconds */
+        streamUpdateInterval: TimeInterval = 0.033 /* 33 milliseconds */
     ) {
         self.sessionStore = sessionStore
         self.repository = repository

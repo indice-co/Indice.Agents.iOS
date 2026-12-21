@@ -10,10 +10,12 @@ public struct ChatMessagePart: APIModel, Hashable {
     public init(
         value: String? = nil,
         contentType: String? = nil,
+        requestId: String? = nil,
         name: String? = nil
     ) {
         self.value = value
         self.contentType = contentType
+        self.requestId = requestId
         self.name = name
     }
 
