@@ -7,6 +7,7 @@ public struct DexConversation: APIModel, Hashable {
     public var createdAt: Date?
     public var lastActivityAt: Date?
     public var messageCount: Int?
+    public var readOnly: Bool?
     public var usage: DexChatUsage?
     public var messages: [DexChatMessage]?
 
@@ -16,6 +17,7 @@ public struct DexConversation: APIModel, Hashable {
         createdAt: Date? = nil,
         lastActivityAt: Date? = nil,
         messageCount: Int? = nil,
+        readOnly: Bool? = nil,
         usage: DexChatUsage? = nil,
         messages: [DexChatMessage]? = nil
     ) {
@@ -24,12 +26,13 @@ public struct DexConversation: APIModel, Hashable {
         self.createdAt = createdAt
         self.lastActivityAt = lastActivityAt
         self.messageCount = messageCount
+        self.readOnly = readOnly
         self.usage = usage
         self.messages = messages
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, createdAt, lastActivityAt, messageCount, usage, messages
+        case id, title, createdAt, lastActivityAt, messageCount, readOnly, usage, messages
     }
 
     public init(from decoder: Decoder) throws {
@@ -39,6 +42,7 @@ public struct DexConversation: APIModel, Hashable {
         createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt)
         lastActivityAt = try container.decodeIfPresent(Date.self, forKey: .lastActivityAt)
         messageCount = try container.decodeAPINumberIfPresent(Int.self, forKey: .messageCount)
+        readOnly = try container.decodeIfPresent(Bool.self, forKey: .readOnly)
         usage = try container.decodeIfPresent(DexChatUsage.self, forKey: .usage)
         messages = try container.decodeIfPresent([DexChatMessage].self, forKey: .messages)
     }

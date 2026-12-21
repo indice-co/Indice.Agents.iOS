@@ -16,6 +16,8 @@ public struct ChatSessionMetadata: Sendable, Equatable {
     public let createdAt: Date?
     public let lastActivityAt: Date?
     public let messageCount: Int?
+    public let readOnly: Bool
+    public package(set) var limitReached: Bool
     public private(set) var usage: DexChatUsage?
 
     public init(
@@ -24,6 +26,8 @@ public struct ChatSessionMetadata: Sendable, Equatable {
         createdAt: Date? = nil,
         lastActivityAt: Date? = nil,
         messageCount: Int? = nil,
+        readOnly: Bool = false,
+        limitReached: Bool = false,
         usage: DexChatUsage? = nil
     ) {
         self.id = id
@@ -31,6 +35,8 @@ public struct ChatSessionMetadata: Sendable, Equatable {
         self.createdAt = createdAt
         self.lastActivityAt = lastActivityAt
         self.messageCount = messageCount
+        self.readOnly = readOnly
+        self.limitReached = limitReached
         self.usage = usage
     }
 
@@ -54,6 +60,7 @@ public struct ChatSessionMetadata: Sendable, Equatable {
             createdAt: conversation.createdAt,
             lastActivityAt: conversation.lastActivityAt,
             messageCount: conversation.messageCount,
+            readOnly: conversation.readOnly == true,
             usage: conversation.usage
         )
     }

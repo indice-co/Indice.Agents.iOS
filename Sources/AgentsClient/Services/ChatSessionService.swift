@@ -178,14 +178,24 @@ public actor ChatSessionService {
 
     private func completeTurn(_ response: DexChatResponse) async {
         lastResponse = response
-        currentReply.update(with: response.messages ?? [])
+        // A refused turn still ends with a normal stream completion. Neither
+        // the optimistic user message nor the refusal was saved in history.
+        if response.isRefusedTurn {
+            if history.last?.isUserMessage == true { history.removeLast() }
+            currentReply = CurrentReply()
+        } else {
+            currentReply.update(with: response.messages ?? [])
+        }
         await finishReply(delivery: .complete)
 
-        if let usage = response.usage, metadataValue.updateQuestionCounts(from: usage) {
+        let previous = metadataValue
+        metadataValue.limitReached = response.limitReached == true || response.finishReason == .limit
+        if let usage = response.usage { _ = metadataValue.updateQuestionCounts(from: usage) }
+        if metadataValue != previous {
             await publishMetadata()
         }
 
-        if needsInitialTitle, let chatID, response.limitReached != true {
+        if needsInitialTitle, let chatID, !response.isRefusedTurn {
             needsInitialTitle = false
             Task { await loadInitialTitle(for: chatID) }
         }
@@ -315,6 +325,13 @@ public actor ChatSessionService {
     func publishMetadata() async {
         let snapshot = metadataValue
         await MainActor.run { metadataSubject.send(snapshot) }
+    }
+}
+
+extension DexChatResponse {
+    package var isRefusedTurn: Bool {
+        limitReached == true || finishReason == .limit ||
+        (finishReason == .contentFilter && messages?.last?.messageId == "00000000-0000-0000-0000-000000000000")
     }
 }
 

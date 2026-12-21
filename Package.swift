@@ -60,6 +60,16 @@ let package = Package(
                 .enableUpcomingFeature("ApproachableConcurrency"),
             ],
         ),
+        .testTarget(
+            name: "AgentsUITests",
+            dependencies: [
+                "AgentsUI", "AgentsClient", "AgentsModels",
+                .product(name: "NetworkUtilities", package: "Indice.HTTP.Swift"),
+            ],
+            swiftSettings: [
+                .enableUpcomingFeature("ApproachableConcurrency"),
+            ],
+        ),
     ],
     swiftLanguageModes: [.v6]
 )

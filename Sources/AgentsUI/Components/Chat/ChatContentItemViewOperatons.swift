@@ -1,82 +1,55 @@
-//
-//  ChatContentItemViewOperatons.swift
-//  Indice.Agents
-//
-//  Created by Nikolas Konstantakopoulos on 27/11/26.
-//
-
 import SwiftUI
 import AgentsClient
 
 extension ChatItem {
-    
     struct OperationView: View {
-        
-        @Environment(\.chatResponder) var chatResponder
-        
         typealias Operation = AgentsClient::Operation
-        
+
+        @Environment(\.chatResponder) private var chatResponder
+        @State private var selectedOperation: Operation.Info?
+        @State private var selectedMethod: String?
+
         let requestId: String
         let operation: Operation
-        
+        let assistantText: String
+
         var body: some View {
-            Group {
-                switch operation {
-                case .operationRequest(let supportedOperations):
-                    OperationRequestView(list: supportedOperations) { selection in
-                        chatResponder?.response(
-                            requestId: requestId,
-                            value: .operationRequest(info: selection))
+            switch operation {
+            case .operationRequest(let options):
+                if !options.isEmpty {
+                    ChoiceList(
+                        selected: $selectedOperation,
+                        options: options,
+                        onSubmit: { chatResponder?.response(requestId: requestId, value: .operationRequest(info: $0)) }
+                    ) { option in
+                        VStack(alignment: .leading) {
+                            Text(option.description)
+                            if option.description != option.operation {
+                                Text(option.operation).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
                     }
-                case .userInputRequest(let message):
-                    EmptyView()
-                    //Text(verbatim: "userInputRequest")
-                case .challengeRequestPort(let message):
-                    Text(verbatim: "challengeRequestPort")
-                case .otpRequest(let challengeCode, let expirationDate):
-                    Text(verbatim: "otpRequest")
-                case .paymentRequest(let availableMethods):
-                    Text(verbatim: "paymentRequest")
-                    
+                    .disabled(chatResponder == nil)
+                }
+            case .paymentRequest(let methods):
+                if !methods.isEmpty {
+                    ChoiceList(
+                        selected: $selectedMethod,
+                        options: methods,
+                        onSubmit: { chatResponder?.response(requestId: requestId, value: .paymentRequest(method: $0)) },
+                        itemView: { Text($0) }
+                    )
+                    .disabled(chatResponder == nil)
+                }
+            case .userInputRequest(let prompt), .challengeRequestPort(let prompt):
+                if !assistantText.localizedCaseInsensitiveContains(prompt.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                    Text(prompt)
+                }
+            case .otpRequest:
+                if assistantText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text(.screen(.session(.otpPrompt)))
                 }
             }
-            .disabled(chatResponder == nil)
         }
     }
-    
-}
-
-
-private extension ChatItem.OperationView {
-    
-    struct OperationRequestView: View {
-        
-        typealias Item = Operation.Info
-        
-        @State private var selection: Item?
-
-        let list: [Item]
-        let onSubmit: (Item) -> Void
-        
-        var body: some View {
-            ChoiceList(
-                selected: $selection,
-                options: list,
-                onSubmit: onSubmit,
-                itemView: ItemView)
-            .padding()
-            .background(.background.quinaryOrSelf(), in: .rect(cornerRadius: 12))
-        }
-        
-        private func ItemView(_ item: Item) -> some View {
-            VStack(alignment: .leading) {
-                Text(item.description)
-                Text(item.operation)
-                    .font(.caption)
-                    .foregroundStyle(.secondary.quinaryOrSelf())
-            }
-        }
-    }
-    
-    
 }

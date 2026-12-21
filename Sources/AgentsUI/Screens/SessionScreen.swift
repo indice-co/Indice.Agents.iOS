@@ -20,23 +20,26 @@ public struct SessionScreen<
     
     @StateObject private var model: SessionModel
     
-    @State private var message: String = ""
-    @FocusState private var focus
+    @State private var draft = SessionDraft()
+    @State private var decision: SessionModel.Decision?
      
     private let contentDisclaimer: String?
     private let agentAvatar: () -> AgentAvatar
     private let emptySessionContent: () -> EmptySessionContent
     
     private var canSendMessage: Bool {
-        let hasMessage = !message
+        let hasMessage = !draft.text
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .isEmpty
         
-        return hasMessage && model.isReady
+        return hasMessage && model.canSubmit
     }
     
-    private var isThinking: Bool {
-        /* model.isLoading || */ model.isSending
+    private var message: Binding<String> {
+        Binding(get: { draft.text }, set: {
+            draft.edit($0, in: model.draftContext)
+            decision = nil
+        })
     }
     
     public init(
@@ -56,7 +59,6 @@ public struct SessionScreen<
         ScrollView {
             LazyVStack(spacing: 24) {
                 ForEach(model.messages) { message in
-                    let isLastMessage = message.id == model.messages.last?.id
                     let isUserMessage = message.isUserMessage
                     VStack(alignment: isUserMessage ? .trailing : .leading, spacing: 0) {
                         
@@ -67,7 +69,7 @@ public struct SessionScreen<
                         
                         MessageItemView(
                             message: message,
-                            canUseResponderForChoices: isLastMessage)
+                            canUseResponderForChoices: model.canSubmit && message.id == model.activeMessageID)
                         .id(message.id)
                     }
                     .padding(isUserMessage ? .leading : .trailing)
@@ -75,18 +77,24 @@ public struct SessionScreen<
                 }
             }
             .padding()
-            
-            if let error = model.streamError {
-                Text(error)
-                    .foregroundStyle(.red)
-                    .font(.callout)
-                    .padding()
-            }
         }
         .onReceive(eventBus.requests, perform: handle(request:))
         .onReceive(eventBus.events,   perform: handle(event:))
         .scrollToBottom(trigger: model.messages.last?.id)
-        .withChatResponder(model)
+        .environment(\.chatSession, model)
+        .onReceive(model.sendStarted) { clearDraft() }
+        .onChange(of: model.sessionID) { _ in clearDraft() }
+        .onChange(of: model.pendingOperation) { _ in decision = nil }
+        .alert(item: $decision) { current in
+            Alert(
+                title: Text(.screen(.session(.promptChanged))),
+                message: Text(current.operation?.prompt ?? String(.screen(.session(.ordinaryMessage)))),
+                primaryButton: .default(Text(.screen(.session(.sendDraft)))) {
+                    _ = model.submit(draft: draft, confirming: current)
+                },
+                secondaryButton: .cancel(Text(.screen(.session(.keepEditing))))
+            )
+        }
         .background(content: EmptyBackgroundPrompt)
         .safeAreaOrInset(content: InputBoxAndState)
         .navigationTitle(navigationTitle)
@@ -104,6 +112,17 @@ public struct SessionScreen<
 // MARK: Actions
 
 private extension SessionScreen {
+
+    func clearDraft() {
+        decision = nil
+        draft = SessionDraft()
+    }
+
+    func submit() {
+        if case .needsDecision(let current) = model.submit(draft: draft) {
+            decision = current
+        }
+    }
     
     func handle(request: EventBus.Request) {
         switch request {
@@ -137,26 +156,38 @@ private extension SessionScreen {
     @ViewBuilder
     func InputBoxAndState() -> some View {
         VStack(spacing: 8) {
-            if isThinking {
+            if model.isSending {
                 ThinkingBubble(message: thinkingMessage)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .id("bubble_indicator")
+            } else if model.needsRefresh {
+                Text(.screen(.session(.refreshFailed))).font(.callout)
+                Button(action: model.retryRefresh) {
+                    Text(.screen(.session(.refresh)))
+                }
+            } else if !model.isReady {
+                ProgressView(String(.screen(.session(.loadingChat))))
+            } else if let reason = model.blockedReason ?? model.streamError {
+                Text(reason).foregroundStyle(.secondary).font(.callout)
+            }
+
+            if draft.text.isEmpty, model.recoverableDraft != nil, model.isReady {
+                Button {
+                    if let previous = model.takeRecoverableDraft() { draft = previous }
+                } label: {
+                    Text(.screen(.session(.restoreDraft)))
+                }
             }
             
             MessageInputBox(
-                message: $message,
+                message: message,
                 selectedAgent: $model.selectedAgent,
                 agentsList: model.agents,
                 usage: model.metadata.usage,
+                isOTP: model.pendingOperation?.isOTP == true,
                 isSending: model.isSending,
                 canSend: canSendMessage,
-                send: {
-                    self.focus   = false
-                    let message  = self.message
-                    self.message = ""
-                    
-                    model.post(message: message)
-                },
+                send: submit,
                 stop: { model.stop() })
             
             

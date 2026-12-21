@@ -11,7 +11,7 @@ import AgentsModels
 
 public struct MessageItemView: View {
     
-    @Environment(\.chatResponder) var chatResponder
+    @Environment(\.chatSession) private var session
     
     let message: ChatSessionService.Message
     let canUseResponderForChoices: Bool
@@ -30,10 +30,11 @@ public struct MessageItemView: View {
             ForEach(message.items) { item in
                 ChatContentItemView(
                     item: item,
-                    isStreaming: message.delivery == .streaming)
+                    isStreaming: message.delivery == .streaming,
+                    assistantText: message.text)
                 .equatable()
                 .modifier(BackgroundApplier(isUser: isUser))
-                .withChatResponder(canUseResponderForChoices ? chatResponder : nil)
+                .withChatResponder(canUseResponderForChoices ? session?.responder(for: item, in: message.id) : nil)
                 .transition(.opacity)
                 .animation(.default, value: item)
             }
@@ -42,9 +43,9 @@ public struct MessageItemView: View {
                 CitationView(message: message)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 
-                if let chatResponder, message.delivery == .complete {
+                if let session, message.delivery == .complete {
                     MessageActionsView(
-                        onScore: { chatResponder.score($0, messageId: message.value.messageId) },
+                        onScore: { session.score($0, messageId: message.value.messageId) },
                         currentScore: message.value.liked.map { $0 ? .positive : .negative })
                     .padding(.top)
                     .frame(maxWidth: .infinity, alignment: .leading)

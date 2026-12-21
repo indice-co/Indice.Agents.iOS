@@ -143,6 +143,26 @@ On both requests and responses, `part.mediaType` resolves known
 `ChatMessagePart.MediaType` values. `part.contentType` retains the exact string,
 including parameters and types introduced by newer servers.
 
+## Answering operations in AgentsUI
+
+The composer follows the last operation request on the latest completed assistant
+message, even when that row scrolls offscreen. You can type an answer or submit
+an inline operation or payment choice. An exact operation label or code selects
+the corresponding code, ignoring case. Unmatched text goes to the current
+operation as entered after trimming. An unknown operation receives ordinary text
+without a request ID.
+
+If a new prompt arrives while you type, Send asks for confirmation. Submitting
+an inline choice clears the draft when the send starts. For one-time codes, the
+built-in composer displays “Code sent” and sends the code and challenge in JSON.
+The public `ChatRequest.operationResponse` factory still uses the code as its text.
+
+After an interrupted operation reply, the screen reloads the conversation once
+and lets you refresh manually if that fails. It never resends an answer on its
+own. Read-only conversations and exhausted session limits disable both ways of
+submitting. A refused turn can end with `done` and `limitReached` set to true.
+The session removes the local echo and keeps the response in `lastResponse`.
+
 ## Rendering message content
 
 Use each service message's `items` array to render the ordered `content.parts`.
@@ -188,10 +208,8 @@ payloads are limited to 8 MiB after decoding.
 The showcase provides native text, inline Markdown, local/remote images, and an
 automatically sized HTML view. HTML uses isolated, nonpersistent WebKit storage,
 disabled content scripts, and restricted resource loading. Links open externally
-only on a tap. Callouts, confirmations, and multiple-choice prompts have typed
-payloads and separate `EmptyView()` branches in `ChatContentItemView`, ready for
-host-provided UIs. When implementing selection actions, send the chosen label
-verbatim as the next user message.
+only on a tap. Confirmations and multiple-choice prompts send the selected label
+verbatim when the latest message has no pending operation.
 The mapper matches the web defaults: unknown callout severity becomes `info`,
 confirmation labels default to Yes/No, and blank/non-string options are ignored.
 

@@ -36,6 +36,204 @@
         }
       }
     },
+    "screen.session.draft.edit" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep editing"
+          }
+        }
+      }
+    },
+    "screen.session.draft.ordinary" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The previous request ended. Your draft will be visible as a regular chat message."
+          }
+        }
+      }
+    },
+    "screen.session.draft.prompt_changed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send your draft to the new prompt?"
+          }
+        }
+      }
+    },
+    "screen.session.draft.restore" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restore draft"
+          }
+        }
+      }
+    },
+    "screen.session.draft.send" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send"
+          }
+        }
+      }
+    },
+    "screen.session.limit_reached" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This conversation has reached its usage limit."
+          }
+        }
+      }
+    },
+    "screen.session.not_accepted" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your message wasn’t accepted."
+          }
+        }
+      }
+    },
+    "screen.session.operation.ambiguous" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Several choices match. Select one from the list or enter a unique code."
+          }
+        }
+      }
+    },
+    "screen.session.operation.interrupted" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The reply was interrupted. Check the latest messages before answering again."
+          }
+        }
+      }
+    },
+    "screen.session.operation.prompt" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose an operation"
+          }
+        }
+      }
+    },
+    "screen.session.operation.unavailable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This request is incomplete. You can’t reply to it yet."
+          }
+        }
+      }
+    },
+    "screen.session.otp.prompt" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter your one-time code"
+          }
+        }
+      }
+    },
+    "screen.session.otp.sent" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code sent"
+          }
+        }
+      }
+    },
+    "screen.session.payment.prompt" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a payment method"
+          }
+        }
+      }
+    },
+    "screen.session.read_only" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This conversation is read-only."
+          }
+        }
+      }
+    },
+    "screen.session.refresh.action" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Refresh conversation"
+          }
+        }
+      }
+    },
+    "screen.session.refresh.failed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t load the latest messages. Refresh before sending."
+          }
+        }
+      }
+    },
+    "screen.session.refresh.loading" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Loading conversation…"
+          }
+        }
+      }
+    },
     "screen.session.citations.collapse" : {
       "comment" : "Text for the button that collapses the citations section in the session view.",
       "isCommentAutoGenerated" : true,

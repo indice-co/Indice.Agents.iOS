@@ -20,6 +20,7 @@ struct MessageInputBox: View {
     
     let agentsList: [AgentInfo]
     let usage: DexChatUsage?
+    var isOTP = false
     
     var maxCharacters: Int = 2_000
     let isSending: Bool
@@ -36,7 +37,7 @@ struct MessageInputBox: View {
     private func TextInput() -> some View {
         if #available(iOS 16, macOS 14, *) {
             TextField(
-                String(.screen(.session(.inputPrompt))),
+                String(.screen(.session(isOTP ? .otpPrompt : .inputPrompt))),
                 text: $message,
                 axis: .vertical)
             .lineLimit(4)
@@ -44,7 +45,8 @@ struct MessageInputBox: View {
             TextEditor(text: $message)
                 .overlay(content: {
                     if message.isEmpty {
-                        Text(String(.screen(.session(.inputPrompt))))
+                        Text(String(.screen(.session(isOTP ? .otpPrompt : .inputPrompt))))
+                            .allowsHitTesting(false)
                     }
                 })
                 .fixedSize(horizontal: false, vertical: true)
@@ -56,10 +58,14 @@ struct MessageInputBox: View {
             VStack {
                 HStack(alignment: .top) {
                     TextInput()
+                        #if os(iOS)
+                        .textContentType(isOTP ? .oneTimeCode : nil)
+                        .autocorrectionDisabled(isOTP)
+                        #endif
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .focused($focus)
                     
-                    if false, !message.isEmpty {
+                    if !message.isEmpty {
                         Button(action: { message = "" }) {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundStyle(.gray)

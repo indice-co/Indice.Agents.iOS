@@ -35,10 +35,17 @@ public struct ChatContentItemView: View, Equatable {
     
     let item: ChatContentItem
     let isStreaming: Bool
+    private let assistantText: String?
 
-    init(item: ChatContentItem, isStreaming: Bool) {
+    init(item: ChatContentItem, isStreaming: Bool, assistantText: @autoclosure () -> String = "") {
         self.item = item
         self.isStreaming = isStreaming
+        // Avoid rebuilding unrelated rows for every new streaming text token.
+        if case .operation = item.content {
+            self.assistantText = assistantText()
+        } else {
+            self.assistantText = nil
+        }
     }
     
     #if DEBUG
@@ -119,7 +126,9 @@ public struct ChatContentItemView: View, Equatable {
             case .operation(let requestId, let operation):
                 ChatItem.OperationView(
                     requestId: requestId,
-                    operation: operation)
+                    operation: operation,
+                    assistantText: assistantText ?? "")
+                .id(requestId)
                 
             case .clientFunction:
                 placeholder(.clientFunction)
@@ -135,7 +144,7 @@ public struct ChatContentItemView: View, Equatable {
                 ChatItem.UnavailableType(isLoading: false, mediaType: mediaType)
             }
             
-            if let caption = item.caption {
+            if let caption = item.caption, assistantText == nil {
                 Text(caption)
                     .font(.caption)
                     .foregroundStyle(.secondary)

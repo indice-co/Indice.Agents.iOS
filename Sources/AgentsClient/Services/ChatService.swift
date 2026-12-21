@@ -43,6 +43,9 @@ public actor ChatService {
 
     public func chat(id: UUID) async throws -> ChatSessionService {
         let conversation = try await repository.session(forChatId: id)
+        guard conversation.id == nil || conversation.id == id else {
+            throw AgentsError.invalidRequest("Unexpected conversation ID.")
+        }
         
         let service = ChatSessionService(
             sessionStore: sessionStore,
