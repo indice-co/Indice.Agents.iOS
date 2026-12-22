@@ -132,14 +132,19 @@ public struct ChatContentItemView: View, Equatable {
                 
             case .clientFunction:
                 placeholder(.clientFunction)
+                
             case .file:
                 placeholder(.file)
+                
             case .stripePayment:
                 placeholder(.stripePayment)
+                
             case .vivaPayment:
                 placeholder(.vivaPayment)
+                
             case .custom(let part):
                 ChatItem.UnavailableType(isLoading: false, mediaType: part.normalizedContentType)
+                
             case .unsupported(let mediaType), .unavailable(let mediaType):
                 ChatItem.UnavailableType(isLoading: false, mediaType: mediaType)
             }
