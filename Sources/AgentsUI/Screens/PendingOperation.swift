@@ -52,17 +52,51 @@ struct PendingOperation: Equatable {
 
     enum ReplyError: Error { case ambiguousChoice, invalidRequest }
 
-    func request(for text: String, agentName: String?) throws -> ChatRequest {
-        let response: Operation.Response
+    struct Choice: Hashable {
+        let label: String
+        let code: String?
+
+        func matches(_ text: String) -> Bool {
+            label.caseInsensitiveCompare(text) == .orderedSame || code?.caseInsensitiveCompare(text) == .orderedSame
+        }
+
+        func contains(_ query: String) -> Bool {
+            label.localizedCaseInsensitiveContains(query) || code?.localizedCaseInsensitiveContains(query) == true
+        }
+    }
+
+    var choices: [Choice] {
         switch kind {
         case .known(.operationRequest(let options)):
-            let matches = options.filter {
-                $0.operation.caseInsensitiveCompare(text) == .orderedSame ||
-                $0.description.caseInsensitiveCompare(text) == .orderedSame
+            options.map { Choice(label: $0.description, code: $0.operation) }
+        case .known(.paymentRequest(let methods)):
+            methods.map { Choice(label: $0, code: nil) }
+        default: []
+        }
+    }
+
+    func isUnmatched(_ text: String) -> Bool {
+        switch kind {
+        case .unknown: true
+        case .known(.operationRequest), .known(.paymentRequest): !choices.contains { $0.matches(text) }
+        default: false
+        }
+    }
+
+    func request(for text: String, agentName: String?, suggestion: Choice? = nil) throws -> ChatRequest {
+        let response: Operation.Response
+        switch kind {
+        case .known(.operationRequest):
+            let matches = choices.filter { $0.matches(text) }
+            let codes = Set(matches.compactMap(\.code))
+            if codes.count > 1 {
+                // Only an explicit selection can disambiguate identical labels.
+                guard let suggestion, suggestion.label == text, matches.contains(suggestion),
+                      let code = suggestion.code else { throw ReplyError.ambiguousChoice }
+                response = .operationRequest(.init(selectedOperation: code))
+            } else {
+                response = .operationRequest(.init(selectedOperation: codes.first ?? text))
             }
-            let codes = Set(matches.map(\.operation))
-            guard codes.count <= 1 else { throw ReplyError.ambiguousChoice }
-            response = .operationRequest(.init(selectedOperation: codes.first ?? text))
         case .known(.paymentRequest):
             response = .paymentRequest(method: text)
         case .known(.userInputRequest):
@@ -119,8 +153,15 @@ struct SessionDraft {
     private(set) var text = ""
     private(set) var origin: Context?
     private(set) var revision = UUID()
+    private var selection: (choice: PendingOperation.Choice, context: Context)?
+
+    func suggestion(in context: Context) -> PendingOperation.Choice? {
+        guard selection?.context == context else { return nil }
+        return selection?.choice
+    }
 
     mutating func edit(_ text: String, in context: Context) {
+        selection = nil
         if text.isEmpty {
             origin = nil
         } else if origin == nil {
@@ -128,5 +169,10 @@ struct SessionDraft {
         }
         self.text = text
         revision = UUID()
+    }
+
+    mutating func fill(_ choice: PendingOperation.Choice, in context: Context) {
+        edit(choice.label, in: context)
+        selection = (choice, context)
     }
 }

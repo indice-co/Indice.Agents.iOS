@@ -19,8 +19,8 @@ struct SessionModelTests {
         try #require(condition())
     }
 
-    private func open(_ api: SessionAPI) async throws -> SessionModel {
-        let model = SessionModel(api.client, chatId: api.id)
+    private func open(_ api: SessionAPI, policy: PendingChoicePolicy) async throws -> SessionModel {
+        let model = SessionModel(api.client, chatId: api.id, pendingChoicePolicy: policy)
         try await wait { model.isReady }
         return model
     }
@@ -31,10 +31,11 @@ struct SessionModelTests {
         return draft
     }
 
-    @Test func inlineSubmissionClearsOnceAndRejectsLateOrUnrelatedTaps() async throws {
+    @Test(arguments: [PendingChoicePolicy.sendInCurrentChat, .offerNewChat])
+    func inlineSubmissionClearsOnceAndRejectsLateOrUnrelatedTaps(policy: PendingChoicePolicy) async throws {
         let row = Prompt.assistant(try .confirmation(.init()), Prompt.operation, Prompt.payment, try .multipleChoice(.init(options: ["X"])))
         let api = SessionAPI(loads: [.init(messages: [row, Prompt.user("Failed")])], turns: [.completed(otp)])
-        let model = try await open(api)
+        let model = try await open(api, policy: policy)
         let message = try #require(model.messages.first)
         var text = draft("I need a receipt", for: model)
         var starts = 0
@@ -65,10 +66,11 @@ struct SessionModelTests {
         #expect(model.pendingOperation?.isOTP == true)
     }
 
-    @Test func draftChangesRequireFreshConfirmationAndOTPIsMaskedOnSendAndReload() async throws {
+    @Test(arguments: [PendingChoicePolicy.sendInCurrentChat, .offerNewChat])
+    func draftChangesRequireFreshConfirmationAndOTPIsMaskedOnSendAndReload(policy: PendingChoicePolicy) async throws {
         let api = SessionAPI(loads: [.init(messages: [payment]), .init(messages: [otp, Prompt.user("Code sent"), done])],
                              turns: [.completed(otp), .completed(done)])
-        let model = try await open(api)
+        let model = try await open(api, policy: policy)
         model.selectedAgent = AgentInfo(name: "operator")
         #expect(model.submit(draft: draft(" Card ", for: model)) == .started)
         var prepared = draft("I need a receipt", for: model)
@@ -107,12 +109,13 @@ struct SessionModelTests {
         #expect(model.submit(draft: prepared) == .unchanged)
     }
 
-    @Test func interruptionRefreshesOnceAndMergesOnlyOlderHistory() async throws {
+    @Test(arguments: [PendingChoicePolicy.sendInCurrentChat, .offerNewChat])
+    func interruptionRefreshesOnceAndMergesOnlyOlderHistory(policy: PendingChoicePolicy) async throws {
         let earlier = Prompt.assistant(.plainText("Earlier"), id: "early")
         let initial = DexConversation(messages: [earlier, Prompt.user("Pay"), payment])
         let persisted = DexConversation(messages: [payment, Prompt.user("Card"), otp])
         let api = SessionAPI(loads: [initial, persisted], turns: [.interrupted])
-        let model = try await open(api)
+        let model = try await open(api, policy: policy)
         #expect(model.submit(draft: draft("Card", for: model)) == .started)
         let next = draft("Fresh draft", for: model)
         try await wait { !model.isSending && model.isReady }
@@ -129,10 +132,11 @@ struct SessionModelTests {
         #expect(api.sent.count == 1)
     }
 
-    @Test func failedRefreshKeepsDraftAndAnUnchangedRequestDoesNotPromptAgain() async throws {
+    @Test(arguments: [PendingChoicePolicy.sendInCurrentChat, .offerNewChat])
+    func failedRefreshKeepsDraftAndAnUnchangedRequestDoesNotPromptAgain(policy: PendingChoicePolicy) async throws {
         let detail = DexConversation(messages: [payment])
         let api = SessionAPI(loads: [detail, nil, detail], turns: [.interrupted, .completed(done)])
-        let model = try await open(api)
+        let model = try await open(api, policy: policy)
         let row = try #require(model.messages.first)
         let responder = try #require(model.responder(for: row.items[0], in: row.id))
         responder.response(requestId: Prompt.id, value: .paymentRequest(method: "Card"))
@@ -155,9 +159,10 @@ struct SessionModelTests {
         #expect(api.reads == 3)
     }
 
-    @Test func stopReconcilesPendingOperationWithoutReplayingTheAnswer() async throws {
+    @Test(arguments: [PendingChoicePolicy.sendInCurrentChat, .offerNewChat])
+    func stopReconcilesPendingOperationWithoutReplayingTheAnswer(policy: PendingChoicePolicy) async throws {
         let api = SessionAPI(loads: [.init(messages: [payment]), .init(messages: [done])], turns: [.suspended])
-        let model = try await open(api)
+        let model = try await open(api, policy: policy)
         #expect(model.submit(draft: draft("Card", for: model)) == .started)
         try await wait { !api.sent.isEmpty }
         model.stop()
@@ -168,9 +173,10 @@ struct SessionModelTests {
         #expect(model.streamError == nil)
     }
 
-    @Test func switchingChatsIgnoresOldSendsAndNeverTransfersDraft() async throws {
+    @Test(arguments: [PendingChoicePolicy.sendInCurrentChat, .offerNewChat])
+    func switchingChatsIgnoresOldSendsAndNeverTransfersDraft(policy: PendingChoicePolicy) async throws {
         let api = SessionAPI(loads: [.init(messages: [otp])], turns: [.suspended])
-        let model = try await open(api)
+        let model = try await open(api, policy: policy)
         let code = draft("001234", for: model)
         #expect(model.submit(draft: code) == .started)
         try await wait { api.sent.count == 1 }
@@ -184,12 +190,13 @@ struct SessionModelTests {
         #expect(api.reads == 1)
     }
 
-    @Test func aLateRefreshCannotReplaceTheNewConversation() async throws {
+    @Test(arguments: [PendingChoicePolicy.sendInCurrentChat, .offerNewChat])
+    func aLateRefreshCannotReplaceTheNewConversation(policy: PendingChoicePolicy) async throws {
         let api = SessionAPI(loads: [.init(messages: [payment]), .init(messages: [otp])], turns: [.interrupted]) {
             // Return a valid response even after cancellation to model an in-flight GET.
             try? await Task.sleep(nanoseconds: 20_000_000_000)
         }
-        let model = try await open(api)
+        let model = try await open(api, policy: policy)
         #expect(model.submit(draft: draft("Cash", for: model)) == .started)
         try await wait { api.reads == 2 }
         #expect(!model.canSubmit)
@@ -202,9 +209,10 @@ struct SessionModelTests {
         #expect(!model.needsRefresh)
     }
 
-    @Test func aFirstPromptArrivingMidDraftRequiresConfirmation() async throws {
+    @Test(arguments: [PendingChoicePolicy.sendInCurrentChat, .offerNewChat])
+    func aFirstPromptArrivingMidDraftRequiresConfirmation(policy: PendingChoicePolicy) async throws {
         let api = SessionAPI(loads: [.init(messages: [])], turns: [.completed(payment), .completed(done)])
-        let model = try await open(api)
+        let model = try await open(api, policy: policy)
         #expect(model.submit(draft: draft("Start", for: model)) == .started)
         let prepared = draft("Card", for: model)
         try await wait { !model.isSending }
@@ -218,7 +226,8 @@ struct SessionModelTests {
         #expect(api.sent.last?.parts?.first?.requestId == Prompt.payment.requestId)
     }
 
-    @Test func readOnlyInvalidAndExhaustedSessionsBlockBothSubmissionPaths() async throws {
+    @Test(arguments: [PendingChoicePolicy.sendInCurrentChat, .offerNewChat])
+    func readOnlyInvalidAndExhaustedSessionsBlockBothSubmissionPaths(policy: PendingChoicePolicy) async throws {
         let cases: [DexConversation] = [
             .init(readOnly: true, messages: [payment]),
             .init(usage: .init(questionsUsedCount: 5, questionsLimitCount: 5), messages: [payment]),
@@ -226,7 +235,7 @@ struct SessionModelTests {
         ]
         for detail in cases {
             let api = SessionAPI(loads: [detail])
-            let model = try await open(api)
+            let model = try await open(api, policy: policy)
             #expect(model.blockedReason != nil)
             #expect(model.submit(draft: draft("Card", for: model)) == .unchanged)
             let row = try #require(model.messages.last)
@@ -235,10 +244,11 @@ struct SessionModelTests {
         }
     }
 
-    @Test func limitRejectionRemovesLocalEchoAndNeverRestoresAnOTP() async throws {
+    @Test(arguments: [PendingChoicePolicy.sendInCurrentChat, .offerNewChat])
+    func limitRejectionRemovesLocalEchoAndNeverRestoresAnOTP(policy: PendingChoicePolicy) async throws {
         for row in [payment, otp] {
             let api = SessionAPI(loads: [.init(messages: [row])], turns: [.limit])
-            let model = try await open(api)
+            let model = try await open(api, policy: policy)
             let isOTP = model.pendingOperation?.isOTP == true
             #expect(model.submit(draft: draft(isOTP ? "001234" : "Card", for: model)) == .started)
             try await wait { !model.isSending }
@@ -250,9 +260,10 @@ struct SessionModelTests {
         }
     }
 
-    @Test func sessionBecomingReadOnlyRefreshesAndBlocksRetry() async throws {
+    @Test(arguments: [PendingChoicePolicy.sendInCurrentChat, .offerNewChat])
+    func sessionBecomingReadOnlyRefreshesAndBlocksRetry(policy: PendingChoicePolicy) async throws {
         let api = SessionAPI(loads: [.init(messages: [payment]), .init(readOnly: true, messages: [payment])], turns: [.readOnly])
-        let model = try await open(api)
+        let model = try await open(api, policy: policy)
         #expect(model.submit(draft: draft("Card", for: model)) == .started)
         try await wait { model.isReady && !model.isSending }
         #expect(model.metadata.readOnly)
@@ -261,24 +272,37 @@ struct SessionModelTests {
         #expect(model.messages.map(\.value) == [payment])
     }
 
-    @Test func noRequestAndUnknownRequestsUsePlainTextAndOrdinaryControlsStillWork() async throws {
+    @Test(arguments: [PendingChoicePolicy.sendInCurrentChat, .offerNewChat])
+    func noRequestAndUnknownRequestsUsePlainTextAndOrdinaryControlsStillWork(policy: PendingChoicePolicy) async throws {
         let initial = Prompt.assistant(try .confirmation(.init()))
         let api = SessionAPI(loads: [.init(messages: [initial])],
                              turns: [.completed(Prompt.assistant(Prompt.future)), .completed(done), .completed(done)])
-        let model = try await open(api)
+        let model = try await open(api, policy: policy)
         let row = try #require(model.messages.first)
         let responder = try #require(model.responder(for: row.items[0], in: row.id))
         responder.response(withMessage: "Yes")
         try await wait { !model.isSending }
         responder.response(withMessage: "Yes")
-        #expect(model.submit(draft: draft(" Unknown ", for: model)) == .started)
+        let unknown = draft(" Unknown ", for: model)
+        if policy == .offerNewChat {
+            guard case .needsDecision(let decision) = model.submit(draft: unknown) else {
+                Issue.record("An unfamiliar request must offer a new chat")
+                return
+            }
+            #expect(decision.offersNewChat)
+            #expect(api.sent.count == 1)
+            #expect(model.submit(draft: unknown, confirming: decision) == .started)
+        } else {
+            #expect(model.submit(draft: unknown) == .started)
+        }
         try await wait { !model.isSending }
         #expect(model.submit(draft: draft(" Hi ", for: model)) == .started)
         try await wait { !model.isSending }
         #expect(api.sent == [ChatRequest(text: "Yes"), ChatRequest(text: "Unknown"), ChatRequest(text: "Hi")])
     }
 
-    @Test func fullWorkflowWithAnOTPRetryUsesEachNewCheckpoint() async throws {
+    @Test(arguments: [PendingChoicePolicy.sendInCurrentChat, .offerNewChat])
+    func fullWorkflowWithAnOTPRetryUsesEachNewCheckpoint(policy: PendingChoicePolicy) async throws {
         var retry = Prompt.otp
         retry.requestId = "otp:retry"
         retry.value = #"{"challengeCode":"second","expirationDate":"2020-01-01T00:00:00Z"}"#
@@ -287,7 +311,7 @@ struct SessionModelTests {
             .completed(Prompt.assistant(part, id: "row-\(index)"))
         }
         let api = SessionAPI(loads: [.init(messages: [])], turns: replies + [.completed(done)])
-        let model = try await open(api)
+        let model = try await open(api, policy: policy)
         for answer in ["Start", "Service pickup", "C-1", "Yes", "0000", "0123", "Card"] {
             #expect(model.submit(draft: draft(answer, for: model)) == .started)
             try await wait { !model.isSending }

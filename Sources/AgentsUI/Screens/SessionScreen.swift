@@ -45,10 +45,11 @@ public struct SessionScreen<
     public init(
         _ client: AgentsClient,
         contentDisclaimer: String? = nil,
+        pendingChoicePolicy: PendingChoicePolicy = .sendInCurrentChat,
         agentAvatar: @escaping () -> AgentAvatar = { Dex.ImageAndName(size: .small) },
         emptySessionContent: @escaping () -> EmptySessionContent = { EmptySessionPrompt() }
     ) {
-        self._model = StateObject(wrappedValue: .init(client, chatId: nil))
+        self._model = StateObject(wrappedValue: .init(client, chatId: nil, pendingChoicePolicy: pendingChoicePolicy))
         
         self.contentDisclaimer = contentDisclaimer
         self.agentAvatar = agentAvatar
@@ -83,19 +84,37 @@ public struct SessionScreen<
         .scrollToBottom(trigger: model.messages.last?.id)
         .environment(\.chatSession, model)
         .onReceive(model.sendStarted) { clearDraft() }
-        .onChange(of: model.sessionID) { _ in clearDraft() }
+        .onChange(of: model.sessionID) { id in
+            decision = nil
+            // An explicit transfer already belongs to the new composer.
+            if draft.origin?.sessionID != id { draft = SessionDraft() }
+        }
         .onChange(of: model.pendingOperation) { _ in decision = nil }
-        .alert(item: $decision) { current in
-            Alert(
-                title: Text(.screen(.session(.promptChanged))),
-                message: Text(current.operation?.prompt ?? String(.screen(.session(.ordinaryMessage)))),
-                primaryButton: .default(Text(.screen(.session(.sendDraft)))) {
-                    _ = model.submit(draft: draft, confirming: current)
-                },
-                secondaryButton: .cancel(Text(.screen(.session(.keepEditing))))
-            )
+        .alert(decisionTitle, isPresented: isDeciding, presenting: decision) { current in
+            if current.offersNewChat {
+                Button(String(.screen(.session(.askInNewChat)))) {
+                    if let moved = model.openNewChat(draft: draft, for: current) { draft = moved }
+                }
+            }
+            Button(String(.screen(.session(current.offersNewChat ? .sendAnyway : .sendDraft)))) {
+                _ = model.submit(draft: draft, confirming: current)
+            }
+            Button(String(.screen(.session(current.offersNewChat ? .cancel : .keepEditing))), role: .cancel) {}
+        } message: { current in
+            Text(current.explanation)
         }
         .background(content: EmptyBackgroundPrompt)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if model.canReturnToPreviousChat {
+                Button(action: model.returnToPreviousChat) {
+                    Label(String(.screen(.session(.returnToChat))), systemImage: "arrow.uturn.backward")
+                        .font(.callout)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity)
+                }
+                .background(.bar)
+            }
+        }
         .safeAreaOrInset(content: InputBoxAndState)
         .navigationTitle(navigationTitle)
         .navigationBarTitleDisplayMode(.inline)
@@ -112,6 +131,17 @@ public struct SessionScreen<
 // MARK: Actions
 
 private extension SessionScreen {
+
+    private var isDeciding: Binding<Bool> {
+        Binding(get: { decision != nil }, set: { if !$0 { decision = nil } })
+    }
+
+    private var decisionTitle: Text {
+        if let decision, decision.offersNewChat {
+            return Text(.screen(.session(decision.promptChanged ? .changedDestination : .chooseDestination)))
+        }
+        return Text(.screen(.session(.promptChanged)))
+    }
 
     func clearDraft() {
         decision = nil
@@ -178,6 +208,31 @@ private extension SessionScreen {
                     Text(.screen(.session(.restoreDraft)))
                 }
             }
+
+            let suggestions = model.suggestions(for: draft)
+            if !suggestions.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(suggestions) { suggestion in
+                            Button {
+                                model.fill(suggestion, draft: &draft)
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Text(suggestion.choice.label)
+                                    if let code = suggestion.choice.code, code != suggestion.choice.label {
+                                        Text(code).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                                .lineLimit(1)
+                                .padding(.vertical, 4)
+                            }
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .accessibilityHint(String(.screen(.session(.fillSuggestion))))
+                        }
+                    }
+                }
+            }
             
             MessageInputBox(
                 message: message,
@@ -208,6 +263,20 @@ private extension SessionScreen {
         }
     }
     
+}
+
+private extension SessionModel.Decision {
+    var explanation: String {
+        guard offersNewChat else {
+            return operation?.prompt ?? String(.screen(.session(.ordinaryMessage)))
+        }
+        let detail = switch operation?.kind {
+        case .unknown: String(.screen(.session(.unknownOperation)))
+        default: String(.screen(.session(.unmatchedChoice)))
+        }
+        guard promptChanged, let operation else { return detail }
+        return "\(operation.prompt)\n\n\(detail)"
+    }
 }
 
 public struct EmptySessionPrompt: View {

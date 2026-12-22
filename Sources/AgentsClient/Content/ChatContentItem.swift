@@ -151,13 +151,16 @@ public enum ChatContentMapper {
 
         case .clientFunction:
             guard let name = part.name, nonempty(name) != nil else { return (unavailable, caption) }
+            
             if name == ClientFunction.showWeatherName {
                 guard let report = decode(WeatherReport.self), nonempty(report.city) != nil else {
                     return (unavailable, caption)
                 }
                 return (.clientFunction(.showWeather(report)), caption)
             }
+            
             guard let arguments = decode(JSONValue.self) else { return (unavailable, caption) }
+            
             return (.clientFunction(.custom(name: name, arguments: arguments)), caption)
 
         case .file:
@@ -184,6 +187,7 @@ public enum ChatContentMapper {
                   let fields = decode([String: JSONValue].self) else { return (unavailable, caption) }
             guard let knownName = OperationName(rawValue: name) else { return (.custom(part), caption) }
             guard let operation = operation(knownName, fields: fields) else { return (unavailable, caption) }
+            
             return (.operation(requestId: requestId, operation), caption)
 
         default:

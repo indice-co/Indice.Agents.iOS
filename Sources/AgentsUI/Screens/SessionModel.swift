@@ -25,15 +25,18 @@ final class SessionModel: ProcessorObject {
 
     var agentName: String { client.configuration.agentName }
 
+    let pendingChoicePolicy: PendingChoicePolicy
     private let client: AgentsClient
     private var chat: ChatSessionService?
     private var sendTask: Task<Void, Never>?
     private var loadTask: Task<Void, Never>?
     private var subscriptions = Set<AnyCancellable>()
     private var historyBeforeRefresh: [Message] = []
+    @Published private var previousChat: PreviousChat?
 
-    init(_ client: AgentsClient, chatId: UUID?) {
+    init(_ client: AgentsClient, chatId: UUID?, pendingChoicePolicy: PendingChoicePolicy = .sendInCurrentChat) {
         self.client = client
+        self.pendingChoicePolicy = pendingChoicePolicy
         super.init()
         client.agentsService.infoValue.publisher()
             .replaceNil(with: [])
@@ -47,10 +50,14 @@ final class SessionModel: ProcessorObject {
     }
 
     func deleted(chatId: UUID?) {
+        if chatId == previousChat?.id { previousChat = nil }
         if let chatId, chatId == metadata.id { assume(chatId: nil) }
     }
 
     func assume(chatId: UUID?) {
+        // With history hidden, tapping New Chat again can reset the draft
+        // before any turn has been accepted. Keep the only way back.
+        if chatId != nil || client.supports(.history) { previousChat = nil }
         sessionID = UUID()
         sendTask?.cancel()
         sendTask = nil
@@ -108,10 +115,38 @@ final class SessionModel: ProcessorObject {
 // MARK: - Composer and inline answers
 
 extension SessionModel {
+    struct Suggestion: Identifiable, Equatable {
+        let choice: PendingOperation.Choice
+        let sessionID: UUID
+        let messageID: UUID
+        let revision: UUID
+        var id: PendingOperation.Choice { choice }
+    }
+
+    func suggestions(for draft: SessionDraft) -> [Suggestion] {
+        guard canSubmit, let operation = pendingOperation, let origin = draft.origin,
+              origin.sessionID == sessionID, !origin.isOTP, draft.suggestion(in: draftContext) == nil else { return [] }
+        let query = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return [] }
+        var seen = Set<PendingOperation.Choice>()
+        return operation.choices.compactMap { choice in
+            guard choice.contains(query), seen.insert(choice).inserted else { return nil }
+            return Suggestion(choice: choice, sessionID: sessionID, messageID: operation.messageID, revision: draft.revision)
+        }
+    }
+
+    func fill(_ suggestion: Suggestion, draft: inout SessionDraft) {
+        guard suggestions(for: draft).contains(suggestion) else { return }
+        draft.fill(suggestion.choice, in: draftContext)
+        streamError = nil
+    }
+
     struct Decision: Identifiable, Equatable {
         let id: UUID
         let sessionID: UUID
         let operation: PendingOperation?
+        let promptChanged: Bool
+        let offersNewChat: Bool
     }
 
     enum Submission: Equatable {
@@ -120,22 +155,33 @@ extension SessionModel {
         case unchanged
     }
 
+    private func decision(for draft: SessionDraft) -> Decision? {
+        guard let origin = draft.origin, origin.sessionID == sessionID else { return nil }
+        let changed = origin != draftContext && (pendingOperation != nil || origin.isOTP)
+        let offer = pendingChoicePolicy == .offerNewChat && !origin.isOTP &&
+            pendingOperation?.isUnmatched(draft.text.trimmingCharacters(in: .whitespacesAndNewlines)) == true
+        guard changed || offer else { return nil }
+        return Decision(id: draft.revision, sessionID: sessionID, operation: pendingOperation,
+                        promptChanged: changed, offersNewChat: offer)
+    }
+
     func submit(draft: SessionDraft, confirming decision: Decision? = nil) -> Submission {
         let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canSubmit, !text.isEmpty, let origin = draft.origin, origin.sessionID == sessionID else {
             return .unchanged
         }
-        let current = Decision(id: draft.revision, sessionID: sessionID, operation: pendingOperation)
+        let current = self.decision(for: draft)
         if let decision {
             guard decision == current else { return .unchanged }
-        } else if origin != draftContext && (pendingOperation != nil || origin.isOTP) {
+        } else if let current {
             return .needsDecision(current)
         }
 
         do {
             let agent = selectedAgent?.name
-            let request = try pendingOperation?.request(for: text, agentName: agent)
-                ?? ChatRequest(text: text, agentName: agent)
+            let request = try pendingOperation?.request(
+                for: text, agentName: agent, suggestion: draft.suggestion(in: draftContext)
+            ) ?? ChatRequest(text: text, agentName: agent)
             let canRecover = !origin.isOTP && pendingOperation?.isOTP != true
             return post(request: request, draft: canRecover ? draft : nil)
         } catch PendingOperation.ReplyError.ambiguousChoice {
@@ -165,11 +211,11 @@ extension SessionModel {
             default: return nil
             }
         }
-        return ChatSelectionResponder(model: self, messageID: messageID, item: item)
+        return ChatSelectionResponder(model: self, sessionID: sessionID, messageID: messageID, item: item)
     }
 
     private func isCurrent(_ source: ChatSelectionResponder) -> Bool {
-        guard canSubmit, source.messageID == activeMessageID,
+        guard canSubmit, source.sessionID == sessionID, source.messageID == activeMessageID,
               let message = messages.last(where: { $0.id == source.messageID }),
               message.items.indices.contains(source.item.id) else { return false }
         return message.items[source.item.id] == source.item
@@ -197,6 +243,7 @@ extension SessionModel {
 @MainActor
 struct ChatSelectionResponder {
     fileprivate weak var model: SessionModel?
+    fileprivate let sessionID: UUID
     fileprivate let messageID: UUID
     fileprivate let item: ChatContentItem
 
@@ -206,6 +253,58 @@ struct ChatSelectionResponder {
 
     func response(requestId: String, value: AgentsClient::Operation.Response) {
         model?.respond(requestId: requestId, value: value, from: self)
+    }
+}
+
+// MARK: - Reviewing an unrelated draft in a new chat
+
+extension SessionModel {
+    private struct PreviousChat {
+        let id: UUID
+        let agent: AgentInfo?
+        // History can reopen the conversation by ID. Without it, preserve the
+        // exact session and any older rows retained across a previous refresh.
+        let session: ChatSessionService?
+        let earlier: [Message]
+    }
+
+    var canReturnToPreviousChat: Bool { previousChat != nil }
+
+    func openNewChat(draft: SessionDraft, for decision: Decision) -> SessionDraft? {
+        guard canSubmit, decision.offersNewChat, self.decision(for: draft) == decision,
+              let chat, let id = metadata.id else { return nil }
+        let keepSession = !client.supports(.history)
+        let previous = PreviousChat(
+            id: id, agent: selectedAgent, session: keepSession ? chat : nil,
+            earlier: keepSession ? Array(messages.dropLast(chat.messages.value.count)) : []
+        )
+        assume(chatId: nil)
+        previousChat = previous
+        var transferred = SessionDraft()
+        transferred.edit(draft.text, in: draftContext)
+        return transferred
+    }
+
+    func returnToPreviousChat() {
+        guard let previousChat else { return }
+        self.previousChat = nil
+        selectedAgent = previousChat.agent
+        if let original = previousChat.session {
+            assume(chatId: nil)
+            setup(chat: original, earlier: previousChat.earlier)
+        } else {
+            assume(chatId: previousChat.id)
+        }
+    }
+
+    private func releaseTemporarySession(after response: DexChatResponse) {
+        // The server stamps the saved assistant message at the end of a
+        // successful turn. A start frame or a bare completion is insufficient.
+        guard previousChat?.session != nil,
+              let reply = response.messages?.last, reply.role == .assistant,
+              let id = reply.messageId?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !id.isEmpty, id != "00000000-0000-0000-0000-000000000000" else { return }
+        previousChat = nil
     }
 }
 
@@ -240,6 +339,8 @@ extension SessionModel {
                     if self.blockedReason == nil {
                         self.streamError = String(.screen(.session(.notAccepted)))
                     }
+                } else if let result {
+                    self.releaseTemporarySession(after: result)
                 }
             } catch {
                 guard let self, self.sessionID == owner else { return }
@@ -261,6 +362,13 @@ extension SessionModel {
         if !stopped {
             streamError = answering ? String(.screen(.session(.replyInterrupted))) : error.localizedDescription
             recoverableDraft = draft
+        }
+        // Creation failed before the stream supplied a conversation ID.
+        // A retry starts a fresh chat, so discard the unsaved local echo.
+        if previousChat != nil, metadata.id == nil, messages.count == 1, messages.first?.isUserMessage == true {
+            subscriptions.removeAll()
+            chat = nil
+            messages = []
         }
         // Stop can race persistence just like a lost connection. Start a fresh
         // task for the GET even when the sending task itself was cancelled.
@@ -305,10 +413,10 @@ extension SessionModel {
         }
     }
 
-    private func setup(chat: ChatSessionService) {
+    private func setup(chat: ChatSessionService, earlier: [Message]? = nil) {
         subscriptions.removeAll()
         self.chat = chat
-        let earlier = Self.olderMessages(in: historyBeforeRefresh, before: chat.messages.value)
+        let earlier = earlier ?? Self.olderMessages(in: historyBeforeRefresh, before: chat.messages.value)
         chat.messages
             .sink { [weak self] current in
                 // Older local rows are for display only. Routing follows the saved window.

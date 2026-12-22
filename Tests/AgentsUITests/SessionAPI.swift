@@ -7,6 +7,7 @@ import NetworkUtilities
 final class SessionAPI: AgentsClient.NetworkProcessor, @unchecked Sendable {
     enum Turn {
         case completed(DexChatMessage)
+        case creationFailed
         case interrupted
         case suspended
         case limit
@@ -14,15 +15,18 @@ final class SessionAPI: AgentsClient.NetworkProcessor, @unchecked Sendable {
     }
 
     let id = UUID()
+    let newID = UUID()
     private let url = URL(string: "https://agents.test")!
     private let lock = NSLock()
     private var loads: [DexConversation?]
     private var turns: [Turn]
     private let beforeRefresh: (@Sendable () async -> Void)?
     private var requests: [ChatRequest] = []
+    private var destinations: [UUID?] = []
     private var loadCount = 0
 
     var sent: [ChatRequest] { lock.withLock { requests } }
+    var sentTo: [UUID?] { lock.withLock { destinations } }
     var reads: Int { lock.withLock { loadCount } }
 
     init(loads: [DexConversation?], turns: [Turn] = [], beforeRefresh: (@Sendable () async -> Void)? = nil) {
@@ -31,8 +35,10 @@ final class SessionAPI: AgentsClient.NetworkProcessor, @unchecked Sendable {
         self.beforeRefresh = beforeRefresh
     }
 
-    var client: AgentsClient {
-        AgentsClient(configuration: .init(baseURL: url), processorBuilder: { self })
+    var client: AgentsClient { client(history: true) }
+
+    func client(history: Bool) -> AgentsClient {
+        AgentsClient(configuration: .init(baseURL: url, options: history ? .all : []), processorBuilder: { self })
     }
 
     private var response: HTTPURLResponse {
@@ -46,6 +52,10 @@ final class SessionAPI: AgentsClient.NetworkProcessor, @unchecked Sendable {
     func fetch<D: Decodable>(request: URLRequest) async throws -> Response<D> {
         if request.url?.lastPathComponent == "agents" {
             return .init(try APIJSON.decoder().decode(D.self, from: Data("[]".utf8)), httpResponse: response)
+        }
+        if request.url?.lastPathComponent == newID.uuidString {
+            let data = try APIJSON.encoder().encode(DexConversation(id: newID, title: "New conversation"))
+            return .init(try APIJSON.decoder().decode(D.self, from: data), httpResponse: response)
         }
         let detail = lock.withLock {
             loadCount += 1
@@ -61,14 +71,18 @@ final class SessionAPI: AgentsClient.NetworkProcessor, @unchecked Sendable {
 
     func openSSEStream<P: Decodable & Sendable>(request: URLRequest) async throws -> StreamResponse<P> {
         let body = try APIJSON.decoder().decode(ChatRequest.self, from: request.httpBody ?? Data())
+        let destination = request.url?.pathComponents.compactMap(UUID.init(uuidString:)).last
         let turn = lock.withLock {
             requests.append(body)
+            destinations.append(destination)
             return turns.isEmpty ? nil : turns.removeFirst()
         }
         guard let turn else { throw URLError(.badServerResponse) }
-        var events: [DexChatResponseUpdate] = [.start(.init(conversationId: id))]
+        var events: [DexChatResponseUpdate] = [.start(.init(conversationId: destination ?? newID))]
         var suspend = false
         switch turn {
+        case .creationFailed:
+            throw URLError(.notConnectedToInternet)
         case .completed(let message):
             let data = try APIJSON.encoder().encode([message])
             let messages = try APIJSON.decoder().decode(JSONValue.self, from: data)

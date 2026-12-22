@@ -6,37 +6,68 @@ import AgentsModels
 
 @MainActor
 struct SessionScreenTests {
-    @Test func scrollingThePromptOffscreenKeepsTheComposerInCodeEntryMode() async throws {
-        var history = (0..<30).map { Prompt.assistant(.plainText("Message \($0)"), id: "\($0)") }
-        history.append(Prompt.assistant(Prompt.otp))
-        let api = SessionAPI(loads: [.init(messages: history)])
-        let bus = EventBus()
-        let screen = SessionScreen(api.client, agentAvatar: { EmptyView() }, emptySessionContent: { EmptyView() })
+    private func show(_ api: SessionAPI, policy: PendingChoicePolicy, bus: EventBus) async throws -> UIWindow {
+        let screen = SessionScreen(api.client, pendingChoicePolicy: policy,
+                                   agentAvatar: { EmptyView() }, emptySessionContent: { EmptyView() })
             .environment(\.eventBus, bus)
         let host = UIHostingController(rootView: screen)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
         window.rootViewController = host
         window.isHidden = false
-        defer { window.isHidden = true }
         host.view.layoutIfNeeded()
         try await waitForLayout(host.view) { input(in: host.view) != nil }
         bus.sendRequest(.chat(id: api.id))
         try await waitForLayout(host.view) { api.reads > 0 }
-        try await waitForLayout(host.view) { input(in: host.view)?.textContentType == .oneTimeCode }
-        let scroll = try #require(views(in: host.view).compactMap { $0 as? UIScrollView }.first {
+        return window
+    }
+
+    @Test(arguments: [PendingChoicePolicy.sendInCurrentChat, .offerNewChat])
+    func filteringChoicesShowsAndHidesSuggestionsWithoutSending(policy: PendingChoicePolicy) async throws {
+        let methods = Prompt.part("PaymentRequest", #"""
+        {"methods":["Card one","Card two","Card three","Card four","Card five","Card six"]}
+        """#)
+        let api = SessionAPI(loads: [.init(messages: [Prompt.assistant(methods)])])
+        let window = try await show(api, policy: policy, bus: EventBus())
+        defer { window.isHidden = true }
+        func hasSuggestions() -> Bool {
+            views(in: window).compactMap { $0 as? UIScrollView }.contains {
+                $0.bounds.width > 0 && $0.contentSize.width > $0.bounds.width
+            }
+        }
+        try await waitForLayout(window) { input(in: window) != nil }
+        let editor = try #require(input(in: window))
+        #expect(!hasSuggestions())
+        editor.insertText("car")
+        try await waitForLayout(window) { hasSuggestions() }
+        editor.insertText("pet")
+        try await waitForLayout(window) { !hasSuggestions() }
+        #expect(editor.text == "carpet")
+        #expect(api.sent.isEmpty)
+    }
+
+    @Test(arguments: [PendingChoicePolicy.sendInCurrentChat, .offerNewChat])
+    func scrollingThePromptOffscreenKeepsTheComposerInCodeEntryMode(policy: PendingChoicePolicy) async throws {
+        var history = (0..<30).map { Prompt.assistant(.plainText("Message \($0)"), id: "\($0)") }
+        history.append(Prompt.assistant(Prompt.otp))
+        let api = SessionAPI(loads: [.init(messages: history)])
+        let bus = EventBus()
+        let window = try await show(api, policy: policy, bus: bus)
+        defer { window.isHidden = true }
+        try await waitForLayout(window) { input(in: window)?.textContentType == .oneTimeCode }
+        let scroll = try #require(views(in: window).compactMap { $0 as? UIScrollView }.first {
             $0.contentSize.height > $0.bounds.height
         })
-        let editor = try #require(input(in: host.view))
+        let editor = try #require(input(in: window))
         editor.insertText("001234")
-        try await waitForLayout(host.view) { editor.text == "001234" }
+        try await waitForLayout(window) { editor.text == "001234" }
         scroll.setContentOffset(CGPoint(x: 0, y: scroll.contentSize.height - scroll.bounds.height), animated: false)
-        host.view.layoutIfNeeded()
+        window.layoutIfNeeded()
         scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top), animated: false)
-        host.view.layoutIfNeeded()
-        #expect(input(in: host.view)?.textContentType == .oneTimeCode)
+        window.layoutIfNeeded()
+        #expect(input(in: window)?.textContentType == .oneTimeCode)
         bus.sendRequest(.newChat)
-        try await waitForLayout(host.view) {
-            guard let editor = input(in: host.view) else { return false }
+        try await waitForLayout(window) {
+            guard let editor = input(in: window) else { return false }
             return editor.textContentType != .oneTimeCode && editor.text.isEmpty
         }
         #expect(api.sent.isEmpty)

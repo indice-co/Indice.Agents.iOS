@@ -36,6 +36,105 @@
         }
       }
     },
+    "screen.session.choice.answer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send as answer anyway"
+          }
+        }
+      }
+    },
+    "screen.session.choice.cancel" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel"
+          }
+        }
+      }
+    },
+    "screen.session.choice.changed_destination" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The request changed. Where should this message go?"
+          }
+        }
+      }
+    },
+    "screen.session.choice.destination" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Where should this message go?"
+          }
+        }
+      }
+    },
+    "screen.session.choice.fill" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fills the message field without sending."
+          }
+        }
+      }
+    },
+    "screen.session.choice.new_chat" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ask in a new chat"
+          }
+        }
+      }
+    },
+    "screen.session.choice.return" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Return to previous chat"
+          }
+        }
+      }
+    },
+    "screen.session.choice.unknown" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This app doesn’t recognize the request. You can review your message in a new chat or send it here as plain text."
+          }
+        }
+      }
+    },
+    "screen.session.choice.unmatched" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your message doesn’t match a listed choice. You can review it in a new chat or use it as your answer here."
+          }
+        }
+      }
+    },
     "screen.session.draft.edit" : {
       "extractionState" : "manual",
       "localizations" : {

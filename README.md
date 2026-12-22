@@ -146,11 +146,31 @@ including parameters and types introduced by newer servers.
 ## Answering operations in AgentsUI
 
 The composer follows the last operation request on the latest completed assistant
-message, even when that row scrolls offscreen. You can type an answer or submit
-an inline operation or payment choice. An exact operation label or code selects
-the corresponding code, ignoring case. Unmatched text goes to the current
-operation as entered after trimming. An unknown operation receives ordinary text
-without a request ID.
+message, even when that row scrolls offscreen. You can submit an inline choice
+or type an answer. The composer filters operation labels, codes and payment
+methods locally as you type. Tapping a suggestion fills the field for editing.
+Send uses the final text. An exact operation label or code selects the
+corresponding code, ignoring case. For duplicate labels, pick a suggestion
+with the intended code or use the inline choice.
+
+Both `AgentsHostConfiguration` and `SessionScreen` default to
+`.sendInCurrentChat`. Unmatched text goes to the current operation after
+trimming. An unknown operation receives ordinary text without a request ID.
+To let users decide where to send these messages, enable `.offerNewChat`.
+
+```swift
+AgentsHostScreen(
+    client: client,
+    configuration: .init(pendingChoicePolicy: .offerNewChat)
+)
+```
+
+For a standalone screen, use `SessionScreen(client, pendingChoicePolicy: .offerNewChat)`.
+Users can send the answer anyway, cancel to keep editing, or move the draft to
+a new chat for review. Moving a draft sends nothing and carries no request ID.
+One-time codes stay in the original chat. With history hidden, users can return
+to the pending operation until the service confirms the first saved reply in
+the new chat. A failed, blocked or interrupted send keeps that option available.
 
 If a new prompt arrives while you type, Send asks for confirmation. Submitting
 an inline choice clears the draft when the send starts. For one-time codes, the

@@ -8,6 +8,14 @@
 import SwiftUI
 import AgentsClient
 
+/// How the composer handles unmatched choices and unknown operation requests.
+public enum PendingChoicePolicy: Sendable, Equatable {
+    /// Send the typed answer in the active conversation.
+    case sendInCurrentChat
+    /// Let the user review the draft in a new chat, answer anyway, or cancel.
+    case offerNewChat
+}
+
 public struct AgentsHostConfiguration {
     
     public enum DismissBehavior {
@@ -18,15 +26,18 @@ public struct AgentsHostConfiguration {
     let theme: Theme
     let disclaimer: String?
     let dismissBehavior: DismissBehavior
+    public let pendingChoicePolicy: PendingChoicePolicy
     
     public init(
         theme: Theme = .default,
         disclaimer: String? = String(.screen(.session(.erroneousAgentDisclaimer))),
-        dismissBehavior: DismissBehavior = .invalid
+        dismissBehavior: DismissBehavior = .invalid,
+        pendingChoicePolicy: PendingChoicePolicy = .offerNewChat
     ) {
         self.theme = theme
         self.disclaimer = disclaimer
         self.dismissBehavior = dismissBehavior
+        self.pendingChoicePolicy = pendingChoicePolicy
     }
 }
 
@@ -95,6 +106,7 @@ public struct AgentsHostScreen<
                     SessionScreen(
                         agents,
                         contentDisclaimer: contentDisclaimer,
+                        pendingChoicePolicy: configuration.pendingChoicePolicy,
                         agentAvatar: agentAvatar,
                         emptySessionContent: emptySessionContent)
                     .focused($focus)
