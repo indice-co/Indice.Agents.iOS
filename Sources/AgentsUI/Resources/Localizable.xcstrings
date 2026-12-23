@@ -234,6 +234,17 @@
         }
       }
     },
+    "screen.session.operation.custom_response" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send your draft as the answer to the new request?"
+          }
+        }
+      }
+    },
     "screen.session.operation.interrupted" : {
       "extractionState" : "manual",
       "localizations" : {

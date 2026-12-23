@@ -75,6 +75,7 @@ public enum UIText {
             case unmatchedChoice = "screen.session.choice.unmatched"
             case unknownOperation = "screen.session.choice.unknown"
             case customOperation = "screen.session.choice.custom"
+            case customResponse = "screen.session.operation.custom_response"
             case readOnly = "screen.session.read_only"
             case limitReached = "screen.session.limit_reached"
             case promptChanged = "screen.session.draft.prompt_changed"

@@ -2,16 +2,6 @@ import Foundation
 import AgentsClient
 import AgentsModels
 
-public extension AgentOperation {
-    /// The composer's behavior while this custom request is active.
-    enum Composer: Sendable {
-        /// Send ordinary messages under the session's pending choice policy.
-        case ordinaryMessages
-        /// Require an answer from the custom view. The draft stays intact until a send starts.
-        case disabled
-    }
-}
-
 /// Metadata and the typed answer capability for a single workflow request.
 public struct AgentsOperationContext<Response: Encodable & Sendable>: Sendable {
     public let conversationID: UUID?

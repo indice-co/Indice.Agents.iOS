@@ -22,7 +22,12 @@ final class SessionModel: ProcessorObject {
     @Published private(set) var recoverableDraft: SessionDraft?
     @Published private(set) var sessionID = UUID()
 
-    @Published private(set) var pendingOperation: PendingOperation?
+    @Published private(set) var pendingOperation: PendingOperation? {
+        didSet {
+            if oldValue != pendingOperation { validation = nil }
+        }
+    }
+    @Published private var validation: (revision: UUID, message: String)?
     private(set) var activeMessageID: UUID?
     let sendStarted = PassthroughSubject<Void, Never>()
 
@@ -126,27 +131,42 @@ extension SessionModel {
     struct Suggestion: Identifiable, Equatable {
         let choice: PendingOperation.Choice
         let sessionID: UUID
-        let messageID: UUID
+        let operation: PendingOperation
         let revision: UUID
         var id: PendingOperation.Choice { choice }
     }
 
     func suggestions(for draft: SessionDraft) -> [Suggestion] {
-        guard canSubmit, let operation = pendingOperation, let origin = draft.origin,
-              origin.sessionID == sessionID, !origin.isOTP, draft.suggestion(in: draftContext) == nil else { return [] }
+        guard
+            canSubmitDraft,
+            let operation = pendingOperation,
+            let origin = draft.origin,
+            origin.sessionID == sessionID,
+            !origin.isOTP,
+            draft.suggestion(in: draftContext) == nil
+        else { return [] }
+
         let query = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return [] }
+
+        let choices = activeRegistration?.composer?.choices ?? operation.choices
         var seen = Set<PendingOperation.Choice>()
-        return operation.choices.compactMap { choice in
+        return choices.compactMap { choice in
             guard choice.contains(query), seen.insert(choice).inserted else { return nil }
-            return Suggestion(choice: choice, sessionID: sessionID, messageID: operation.messageID, revision: draft.revision)
+            return Suggestion(choice: choice, sessionID: sessionID, operation: operation, revision: draft.revision)
         }
     }
 
     func fill(_ suggestion: Suggestion, draft: inout SessionDraft) {
         guard suggestions(for: draft).contains(suggestion) else { return }
         draft.fill(suggestion.choice, in: draftContext)
+        validation = nil
         streamError = nil
+    }
+
+    func validationMessage(for draft: SessionDraft) -> String? {
+        guard validation?.revision == draft.revision else { return nil }
+        return validation?.message
     }
 
     struct Decision: Identifiable, Equatable {
@@ -165,7 +185,9 @@ extension SessionModel {
 
     private func decision(for draft: SessionDraft) -> Decision? {
         guard let origin = draft.origin, origin.sessionID == sessionID else { return nil }
-        let changed = origin != draftContext && (pendingOperation != nil || origin.isOTP)
+        // A draft started during a structured turn can contain text the app
+        // would mask. Confirm before exposing it as an ordinary message.
+        let changed = origin != draftContext && (pendingOperation != nil || origin.requiresConfirmationWhenRequestEnds)
         let offer = pendingChoicePolicy == .offerNewChat && !origin.isOTP &&
             pendingOperation?.isUnmatched(draft.text.trimmingCharacters(in: .whitespacesAndNewlines)) == true
         guard changed || offer else { return nil }
@@ -185,12 +207,16 @@ extension SessionModel {
             return .needsDecision(current)
         }
 
+        let canRecover = !origin.isOTP && pendingOperation?.isOTP != true
+        if pendingOperation?.customMode == .response {
+            return submitResponse(text, draft: draft, canRecover: canRecover)
+        }
+
         do {
             let agent = selectedAgent?.name
             let request = try pendingOperation?.request(
                 for: text, agentName: agent, suggestion: draft.suggestion(in: draftContext)
             ) ?? ChatRequest(text: text, agentName: agent)
-            let canRecover = !origin.isOTP && pendingOperation?.isOTP != true
             return post(request: request, draft: canRecover ? draft : nil)
         } catch PendingOperation.ReplyError.ambiguousChoice {
             streamError = String(.screen(.session(.ambiguousChoice)))
@@ -198,6 +224,29 @@ extension SessionModel {
             streamError = String(.screen(.session(.requestUnavailable)))
         }
         return .unchanged
+    }
+
+    private func submitResponse(_ text: String, draft: SessionDraft, canRecover: Bool) -> Submission {
+        guard let active = activeRegistration, let validate = active.composer?.validate else { return .unchanged }
+
+        do {
+            let reply = try validate(text, selectedAgent?.name)
+            guard activeRegistration === active, canSubmitDraft else { return .unchanged }
+
+            switch reply {
+            case .valid(let request):
+                return post(request: request, draft: canRecover ? draft : nil)
+            case .invalid(let message):
+                validation = (draft.revision, message)
+                return .unchanged
+            }
+        } catch {
+            #if DEBUG
+            Logger(subsystem: "Indice.Agents", category: "Operations")
+                .debug("Unable to encode a custom composer response.")
+            #endif
+            return .unchanged
+        }
     }
 
     func takeRecoverableDraft() -> SessionDraft? {
@@ -308,12 +357,13 @@ struct ChatSelectionResponder {
 // MARK: - Custom operations
 
 extension SessionModel {
-    /// One lifetime per active request and contract. A refresh or registration
-    /// change retires captured responders even if the server reuses the same ID.
+    /// A refresh or a change in model types or composer mode retires captured
+    /// responders. Updating only the app callbacks keeps the same request active.
     @MainActor
     final class ActiveRegistration {
         let source: PendingOperation
-        let contract: OperationContract
+        private(set) var contract: OperationContract
+        private(set) var composer: OperationContract.Composer?
         let cache = ContentPayloadCache()
 
         private weak var session: SessionModel?
@@ -322,6 +372,11 @@ extension SessionModel {
             self.session = session
             self.source = source
             self.contract = contract
+        }
+
+        fileprivate func configure(_ contract: OperationContract, part: ChatMessagePart) {
+            self.contract = contract
+            composer = contract.resolve(part, cache)
         }
 
         private var canRespond: Bool {
@@ -377,16 +432,25 @@ extension SessionModel {
             return
         }
 
-        if activeRegistration?.source == candidate, activeRegistration?.contract == contract { return }
+        let registration: ActiveRegistration
+        if
+            let active = activeRegistration,
+            active.source == candidate,
+            active.contract.signature == contract.signature
+        {
+            guard active.contract != contract else { return }
+            registration = active
+        } else {
+            registration = ActiveRegistration(session: self, source: candidate, contract: contract)
+            activeRegistration = registration
+        }
 
-        let registration = ActiveRegistration(session: self, source: candidate, contract: contract)
-        activeRegistration = registration
-        let valid = contract.canDecode(part, registration.cache)
+        registration.configure(contract, part: part)
         pendingOperation = PendingOperation(
             messageID: candidate.messageID,
             itemID: candidate.itemID,
             requestId: candidate.requestId,
-            kind: valid ? .custom(part, contract) : .unavailable
+            kind: registration.composer == nil ? .unavailable : .custom(part, contract.signature)
         )
     }
 
@@ -399,7 +463,7 @@ extension SessionModel {
             let active = activeRegistration,
             active.source.messageID == messageID,
             active.source.itemID == item.id,
-            active.contract == contract,
+            active.contract.signature == contract.signature,
             case .custom(let part) = item.content,
             active.source.kind == .unknown(part)
         else { return nil }
@@ -468,6 +532,7 @@ extension SessionModel {
         let answering = pendingOperation != nil
         let previousCount = messages.count
         isSending = true
+        validation = nil
         streamError = nil
         recoverableDraft = nil
         sendStarted.send()

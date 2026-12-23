@@ -238,6 +238,8 @@ controls. An unregistered operation keeps the ordinary unknown-operation behavio
   The composer sends ordinary messages without a structured answer.
 - `.disabled` locks the editor while the request is pending. The custom view
   provides the action. An accepted answer clears the draft.
+- `.response` converts submitted text into a typed answer. The operation can
+  also provide local suggestions and inline controls.
 - Only the active completed request in a writable session has a responder.
   Earlier requests still render. A malformed registered request shows a generic
   placeholder and blocks replies. Streaming and history loading never submit answers.
@@ -258,6 +260,54 @@ let call = try operation.decode(part)
 let turn = try call.response(.init(approved: true), displayText: "Approved")
 try await conversation.sendStream(request: turn)
 ```
+
+### Answering custom operations from the composer
+
+To let users type an answer, use `.response` with the same operation and models.
+Here the suggestions are editable shortcuts. The user can also type “yes” or “no”.
+
+```swift
+struct InvoiceReplyChat: View {
+    let client: AgentsClient
+
+    var body: some View {
+        AgentsHostScreen(client: client)
+            .agentsOperation(
+                .reviewInvoice,
+                composer: .response(
+                    suggestions: { _ in ["Approve", "Decline"] },
+                    validate: { request, text in
+                        let approved: Bool
+                        switch text.lowercased() {
+                        case "approve", "yes": approved = true
+                        case "decline", "no": approved = false
+                        default: return .invalid("Enter yes or no for invoice #\(request.number).")
+                        }
+
+                        return .valid(
+                            response: .init(approved: approved),
+                            displayText: approved ? "Approved" : "Declined"
+                        )
+                    }
+                )
+            ) { request, _ in
+                Text("Approve invoice #\(request.number)?")
+            }
+    }
+}
+```
+
+For free-form input, use `.response { request, text in … }` without suggestions.
+Both closures run on the main actor. Derive suggestions locally from the request.
+The SDK filters them while typing. A tap fills the draft without submitting it.
+
+Only Send invokes the validator, after any confirmation for a changed prompt.
+It receives the final text with surrounding whitespace and newlines removed.
+`.invalid` keeps the draft and displays the supplied message until the next edit
+or request change. `.valid` uses the same correlated response as an inline answer.
+Neither result falls back to plain text or triggers the new-chat choice dialog.
+If the request ends while the user is typing, the SDK asks before sending the
+draft as a regular chat message.
 
 ## Rendering message content
 

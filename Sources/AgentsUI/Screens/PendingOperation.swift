@@ -9,7 +9,7 @@ struct PendingOperation: Equatable {
 
     enum Kind: Equatable {
         case known(Operation)
-        case custom(ChatMessagePart, OperationContract)
+        case custom(ChatMessagePart, OperationContract.Signature)
         case unknown(ChatMessagePart)
         case unavailable
 
@@ -40,10 +40,12 @@ struct PendingOperation: Equatable {
 
     var isOTP: Bool { kind.isOTP }
 
-    var disablesComposer: Bool {
-        guard case .custom(_, let contract) = kind else { return false }
-        return contract.disablesComposer
+    var customMode: OperationContract.Mode? {
+        guard case .custom(_, let signature) = kind else { return nil }
+        return signature.mode
     }
+
+    var disablesComposer: Bool { customMode == .disabled }
 
     var prompt: String {
         switch kind {
@@ -52,7 +54,8 @@ struct PendingOperation: Equatable {
         case .known(.operationRequest): String(.screen(.session(.operationPrompt)))
         case .known(.paymentRequest): String(.screen(.session(.paymentPrompt)))
         case .unknown(let part): part.name ?? ""
-        case .custom: String(.screen(.session(.customOperation)))
+        case .custom(_, let signature):
+            String(.screen(.session(signature.mode == .response ? .customResponse : .customOperation)))
         case .unavailable: String(.screen(.session(.requestUnavailable)))
         }
     }
@@ -84,7 +87,8 @@ struct PendingOperation: Equatable {
 
     func isUnmatched(_ text: String) -> Bool {
         switch kind {
-        case .unknown, .custom: true
+        case .unknown: true
+        case .custom: customMode == .ordinaryMessages
         case .known(.operationRequest), .known(.paymentRequest): !choices.contains { $0.matches(text) }
         default: false
         }
@@ -112,8 +116,9 @@ struct PendingOperation: Equatable {
             response = .challengeRequestPort(userInput: text)
         case .known(.otpRequest(let challengeCode, _)):
             response = .otpRequest(challengeCode: challengeCode, otp: text)
+        case .custom where customMode != .ordinaryMessages:
+            throw ReplyError.invalidRequest
         case .unknown, .custom:
-            guard !disablesComposer else { throw ReplyError.invalidRequest }
             return ChatRequest(text: text, agentName: agentName)
         case .unavailable:
             throw ReplyError.invalidRequest
@@ -156,6 +161,11 @@ struct SessionDraft {
         let kind: PendingOperation.Kind?
 
         var isOTP: Bool { kind?.isOTP == true }
+
+        var requiresConfirmationWhenRequestEnds: Bool {
+            if case .custom(_, let signature) = kind { return signature.mode == .response }
+            return isOTP
+        }
     }
 
     private(set) var text = ""

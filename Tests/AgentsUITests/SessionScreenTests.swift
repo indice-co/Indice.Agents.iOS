@@ -110,6 +110,53 @@ struct SessionScreenTests {
         #expect(turn.parts?.last?.value == #"{"approved":true}"#)
     }
 
+    private func hasSuggestions(in window: UIWindow) -> Bool {
+        views(in: window).compactMap { $0 as? UIScrollView }.contains {
+            $0.bounds.width > 0 && $0.contentSize.width > $0.bounds.width
+        }
+    }
+
+    @Test func customSuggestionsUseTheEditableComposerWithoutInvokingValidation() async throws {
+        struct AddressRequest: Decodable, Sendable {
+            let streets: [String]
+        }
+        let operation: AgentOperation<AddressRequest, String> = "ChooseAddress"
+        let part = Prompt.part(operation.rawValue, #"""
+        {"data":{"streets":["Baker Street","Baker Street North","Baker Street South","Baker Street West"]}}
+        """#)
+        let api = SessionAPI(loads: [.init(messages: [Prompt.assistant(part)])])
+        var validations = 0
+        let screen = SessionScreen(
+            api.client,
+            agentAvatar: { EmptyView() },
+            emptySessionContent: { EmptyView() }
+        )
+        .agentsOperation(
+            operation,
+            composer: .response(
+                suggestions: { $0.streets },
+                validate: { _, text in
+                    validations += 1
+                    return .valid(response: text, displayText: "Address selected")
+                }
+            )
+        ) { _, _ in
+            Text("Select an address")
+        }
+
+        let window = try await show(screen, api: api, bus: EventBus())
+        defer { window.isHidden = true }
+        let editor = try #require(input(in: window))
+        #expect(!hasSuggestions(in: window))
+        editor.insertText("bak")
+        try await waitForLayout(window) { hasSuggestions(in: window) }
+        editor.insertText("ery")
+        try await waitForLayout(window) { !hasSuggestions(in: window) }
+        #expect(editor.text == "bakery")
+        #expect(validations == 0)
+        #expect(api.sent.isEmpty)
+    }
+
     @Test(arguments: [PendingChoicePolicy.sendInCurrentChat, .offerNewChat])
     func filteringChoicesShowsAndHidesSuggestionsWithoutSending(policy: PendingChoicePolicy) async throws {
         let methods = Prompt.part("PaymentRequest", #"""
@@ -118,18 +165,13 @@ struct SessionScreenTests {
         let api = SessionAPI(loads: [.init(messages: [Prompt.assistant(methods)])])
         let window = try await show(api, policy: policy, bus: EventBus())
         defer { window.isHidden = true }
-        func hasSuggestions() -> Bool {
-            views(in: window).compactMap { $0 as? UIScrollView }.contains {
-                $0.bounds.width > 0 && $0.contentSize.width > $0.bounds.width
-            }
-        }
         try await waitForLayout(window) { input(in: window) != nil }
         let editor = try #require(input(in: window))
-        #expect(!hasSuggestions())
+        #expect(!hasSuggestions(in: window))
         editor.insertText("car")
-        try await waitForLayout(window) { hasSuggestions() }
+        try await waitForLayout(window) { hasSuggestions(in: window) }
         editor.insertText("pet")
-        try await waitForLayout(window) { !hasSuggestions() }
+        try await waitForLayout(window) { !hasSuggestions(in: window) }
         #expect(editor.text == "carpet")
         #expect(api.sent.isEmpty)
     }

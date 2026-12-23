@@ -200,8 +200,10 @@ private extension SessionScreen {
                 }
             } else if !model.isReady {
                 ProgressView(String(.screen(.session(.loadingChat))))
-            } else if let reason = model.blockedReason ?? model.streamError {
-                Text(reason).foregroundStyle(.secondary).font(.callout)
+            } else if let reason = model.blockedReason ?? model.validationMessage(for: draft) ?? model.streamError {
+                Text(verbatim: reason)
+                    .foregroundStyle(.secondary)
+                    .font(.callout)
             }
 
             if draft.text.isEmpty, model.recoverableDraft != nil, model.isReady {

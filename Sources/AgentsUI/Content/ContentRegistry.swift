@@ -40,13 +40,13 @@ struct ContentRegistry {
 
     mutating func register<Request, Response, Content: View>(
         _ operation: AgentOperation<Request, Response>,
-        composer: AgentOperation<Request, Response>.Composer,
+        contract: OperationContract,
         content: @escaping @MainActor (Request, AgentsOperationContext<Response>) -> Content
     ) {
         let name = operation.rawValue
         guard OperationName(rawValue: name) == nil else { return }
 
-        operations[name] = OperationContract(operation, composer: composer)
+        operations[name] = contract
         renderers[.operation(name)] = { input, message, cache, registration in
             guard let call = cache.decode(operation, from: input.part, delivery: message.delivery) else {
                 return nil
@@ -72,8 +72,9 @@ public extension View {
         composer: AgentOperation<Request, Response>.Composer = .ordinaryMessages,
         @ViewBuilder content: @escaping @MainActor (Request, AgentsOperationContext<Response>) -> Content
     ) -> some View {
-        transformEnvironment(\.agentsContentRegistry) { registry in
-            registry.register(operation, composer: composer, content: content)
+        let contract = OperationContract(operation, composer: composer)
+        return transformEnvironment(\.agentsContentRegistry) { registry in
+            registry.register(operation, contract: contract, content: content)
         }
     }
 
