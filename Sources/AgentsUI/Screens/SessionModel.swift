@@ -214,6 +214,31 @@ extension SessionModel {
         return ChatSelectionResponder(model: self, sessionID: sessionID, messageID: messageID, item: item)
     }
 
+    func contentResponder(
+        for item: ChatContentItem,
+        in messageID: UUID
+    ) -> AgentsContentContext.Responder? {
+        guard pendingOperation == nil else { return nil }
+
+        let source = ChatSelectionResponder(model: self, sessionID: sessionID, messageID: messageID, item: item)
+        guard isCurrent(source) else { return nil }
+
+        switch item.content {
+        case .multipleChoice(let choice):
+            guard choice.options.contains(where: { Self.isValidReply($0) }) else { return nil }
+        case .confirmation(let prompt):
+            guard Self.isValidReply(prompt.confirmText) || Self.isValidReply(prompt.cancelText) else { return nil }
+        default: break
+        }
+
+        return .init(source: source)
+    }
+
+    private static func isValidReply(_ text: String) -> Bool {
+        // The server's ChatRequestValidator counts UTF-16 code units.
+        text.utf16.count <= 2_000 && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private func isCurrent(_ source: ChatSelectionResponder) -> Bool {
         guard canSubmit, source.sessionID == sessionID, source.messageID == activeMessageID,
               let message = messages.last(where: { $0.id == source.messageID }),
@@ -231,6 +256,18 @@ extension SessionModel {
         _ = post(request: .init(text: text, agentName: selectedAgent?.name))
     }
 
+    fileprivate func send(_ text: String, from source: ChatSelectionResponder) {
+        guard Self.isValidReply(text) else { return }
+
+        switch source.item.content {
+        case .confirmation, .multipleChoice:
+            respond(text, from: source)
+        default:
+            guard pendingOperation == nil, isCurrent(source) else { return }
+            _ = post(request: .init(text: text, agentName: selectedAgent?.name))
+        }
+    }
+
     fileprivate func respond(requestId: String, value: AgentsClient::Operation.Response, from source: ChatSelectionResponder) {
         guard isCurrent(source), let active = pendingOperation, active.itemID == source.item.id,
               active.requestId == requestId,
@@ -246,6 +283,10 @@ struct ChatSelectionResponder {
     fileprivate let sessionID: UUID
     fileprivate let messageID: UUID
     fileprivate let item: ChatContentItem
+
+    func send(_ message: String) {
+        model?.send(message, from: self)
+    }
 
     func response(withMessage message: String) {
         model?.respond(message, from: self)

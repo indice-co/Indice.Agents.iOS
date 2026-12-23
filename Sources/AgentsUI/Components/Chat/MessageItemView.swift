@@ -12,6 +12,7 @@ import AgentsModels
 public struct MessageItemView: View {
     
     @Environment(\.chatSession) private var session
+    @Environment(\.agentsContentRegistry) private var registry
     
     let message: ChatSessionService.Message
     let canUseResponderForChoices: Bool
@@ -28,15 +29,11 @@ public struct MessageItemView: View {
     public var body: some View {
         VStack(alignment: isUser ? .trailing : .leading, spacing: 6) {
             ForEach(message.items) { item in
-                ChatContentItemView(
-                    item: item,
-                    isStreaming: message.delivery == .streaming,
-                    assistantText: message.text)
-                .equatable()
-                .modifier(BackgroundApplier(isUser: isUser))
-                .withChatResponder(canUseResponderForChoices ? session?.responder(for: item, in: message.id) : nil)
-                .transition(.opacity)
-                .animation(.default, value: item)
+                ContentItem(item)
+                    .modifier(BackgroundApplier(isUser: isUser))
+                    .withChatResponder(canUseResponderForChoices ? session?.responder(for: item, in: message.id) : nil)
+                    .transition(.opacity)
+                    .animation(.default, value: item)
             }
             
             if !isUser {
@@ -66,6 +63,60 @@ public struct MessageItemView: View {
         }
     }
     
+    private func contentInput(for item: ChatContentItem) -> ContentInput? {
+        guard !registry.isEmpty, let part = message.value.content?.parts?[item.id] else { return nil }
+        return ContentInput(item: item, part: part)
+    }
+
+    @ViewBuilder
+    private func ContentItem(_ item: ChatContentItem) -> some View {
+        let fallback = ChatContentItemView(
+            item: item,
+            isStreaming: message.delivery == .streaming,
+            assistantText: message.text
+        )
+
+        if
+            let input = contentInput(for: item),
+            let key = input.key,
+            let renderer = registry[key]
+        {
+            let context = AgentsContentContext(
+                conversationID: session?.metadata.id,
+                messageID: message.id,
+                serverMessageID: message.value.messageId,
+                role: message.value.role,
+                delivery: message.delivery,
+                caption: input.part.mediaType == .clientFunction ? nil : item.caption,
+                responder: canUseResponderForChoices ? session?.contentResponder(for: item, in: message.id) : nil
+            )
+
+            CustomContent(input: input, renderer: renderer, context: context, fallback: fallback)
+                .id(key)
+        } else {
+            fallback.equatable()
+        }
+    }
+
+    private struct CustomContent: View {
+        @State private var cache = ContentPayloadCache()
+
+        let input: ContentInput
+        let renderer: ContentRegistry.Renderer
+        let context: AgentsContentContext
+        let fallback: ChatContentItemView
+
+        var body: some View {
+            if let view = renderer(input, context, cache) {
+                view
+            } else if context.isStreaming {
+                ChatItem.UnavailableType(isLoading: true)
+            } else {
+                fallback.equatable()
+            }
+        }
+    }
+
     private struct BackgroundApplier: ViewModifier {
         
         @Environment(\.useGlassStyleIfAvailable) var useGlass

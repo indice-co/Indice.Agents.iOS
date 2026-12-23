@@ -9,8 +9,11 @@ struct SessionScreenTests {
     private func show(_ api: SessionAPI, policy: PendingChoicePolicy, bus: EventBus) async throws -> UIWindow {
         let screen = SessionScreen(api.client, pendingChoicePolicy: policy,
                                    agentAvatar: { EmptyView() }, emptySessionContent: { EmptyView() })
-            .environment(\.eventBus, bus)
-        let host = UIHostingController(rootView: screen)
+        return try await show(screen, api: api, bus: bus)
+    }
+
+    private func show(_ screen: some View, api: SessionAPI, bus: EventBus) async throws -> UIWindow {
+        let host = UIHostingController(rootView: screen.environment(\.eventBus, bus))
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
         window.rootViewController = host
         window.isHidden = false
@@ -19,6 +22,44 @@ struct SessionScreenTests {
         bus.sendRequest(.chat(id: api.id))
         try await waitForLayout(host.view) { api.reads > 0 }
         return window
+    }
+
+    @Test func aCustomReplyClearsTheDraftAndRetiresTheResponder() async throws {
+        let weather = ChatMessagePart(
+            value: #"{"city":"Athens","temperature":29}"#,
+            contentType: .clientFunction,
+            name: "showWeather"
+        )
+        let api = SessionAPI(
+            loads: [.init(messages: [Prompt.assistant(weather)])],
+            turns: [.completed(Prompt.assistant(.plainText("Tomorrow"), id: "forecast"))]
+        )
+        var current: AgentsContentContext?
+        let screen = SessionScreen(
+            api.client,
+            agentAvatar: { EmptyView() },
+            emptySessionContent: { EmptyView() }
+        )
+        .agentsClientFunction(.showWeather) { report, context in
+            Text(report.city)
+                .onChange(of: context.responder != nil, initial: true) { current = context }
+        }
+
+        let window = try await show(screen, api: api, bus: EventBus())
+        defer { window.isHidden = true }
+        try await waitForLayout(window) { current?.responder != nil }
+        #expect(current?.conversationID == api.id)
+        let reply = try #require(current?.responder)
+        let editor = try #require(input(in: window))
+        editor.insertText("Unfinished draft")
+        try await waitForLayout(window) { editor.text == "Unfinished draft" }
+        #expect(api.sent.isEmpty)
+
+        reply.send("Tomorrow?")
+        try await waitForLayout(window) { !api.sent.isEmpty }
+        try await waitForLayout(window) { current?.responder == nil }
+        try await waitForLayout(window) { input(in: window)?.text.isEmpty == true }
+        #expect(api.sent == [ChatRequest(text: "Tomorrow?")])
     }
 
     @Test(arguments: [PendingChoicePolicy.sendInCurrentChat, .offerNewChat])

@@ -130,26 +130,11 @@ public struct ChatContentItemView: View, Equatable {
                     assistantText: assistantText ?? "")
                 .id(requestId)
                 
-            case .clientFunction:
-                placeholder(.clientFunction)
-                
-            case .file:
-                placeholder(.file)
-                
-            case .stripePayment:
-                placeholder(.stripePayment)
-                
-            case .vivaPayment:
-                placeholder(.vivaPayment)
-                
-            case .custom(let part):
-                ChatItem.UnavailableType(isLoading: false, mediaType: part.normalizedContentType)
-                
-            case .unsupported(let mediaType), .unavailable(let mediaType):
-                ChatItem.UnavailableType(isLoading: false, mediaType: mediaType)
+            case .clientFunction, .file, .stripePayment, .vivaPayment, .custom, .unsupported, .unavailable:
+                ChatItem.UnavailableType(isLoading: isStreaming)
             }
             
-            if let caption = item.caption, assistantText == nil {
+            if let caption {
                 Text(caption)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -157,8 +142,13 @@ public struct ChatContentItemView: View, Equatable {
         }
     }
 
-    private func placeholder(_ type: ChatMessagePart.MediaType) -> some View {
-        ChatItem.UnavailableType(isLoading: false, mediaType: type.rawValue)
+    private var caption: String? {
+        switch item.content {
+        case .operation, .clientFunction, .file, .stripePayment, .vivaPayment, .custom, .unsupported, .unavailable:
+            nil
+        default:
+            item.caption
+        }
     }
 }
 
@@ -169,25 +159,16 @@ enum ChatItem {
     
     struct UnavailableType: View {
         let isLoading: Bool
-        let mediaType: String?
-        
-        private var unavailableMessage: String {
-            String(.utility(.mediaTypeUnavailable)) + "\(mediaType, default: "-")"
-        }
-        
-        private var loadingMessage: String {
-            String(.utility(.mediaTypeLoading))
-        }
-        
+
         var body: some View {
             if isLoading {
-                ProgressView(loadingMessage).font(.caption)
+                ProgressView(String(.utility(.mediaTypeLoading))).font(.caption)
             } else {
-                Label(unavailableMessage, systemImage: "photo")
+                Label(String(.utility(.mediaTypeUnavailable)), systemImage: "info.circle")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(8)
-                    .background(.red.secondaryOrSelf(), in: .capsule)
+                    .background(.secondary.opacity(0.08), in: .rect(cornerRadius: 8))
             }
         }
     }
@@ -252,9 +233,7 @@ enum ChatItem {
                     image: SwiftUI.Image(nativeImage: image),
                     caption: caption)
             } else {
-                UnavailableType(
-                    isLoading: isStreaming,
-                    mediaType: mediaType)
+                UnavailableType(isLoading: isStreaming)
             }
         }
     }
@@ -274,8 +253,8 @@ enum ChatItem {
                 case .success(let image):
                     IntrinsicImage(image: image, caption: caption)
                     
-                case .failure: UnavailableType(isLoading: isStreaming, mediaType: nil)
-                @unknown default: UnavailableType(isLoading: isStreaming, mediaType: nil)
+                case .failure: UnavailableType(isLoading: isStreaming)
+                @unknown default: UnavailableType(isLoading: isStreaming)
                 }
             }
         }

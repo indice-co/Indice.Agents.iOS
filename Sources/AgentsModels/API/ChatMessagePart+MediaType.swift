@@ -3,7 +3,7 @@ import Foundation
 public extension ChatMessagePart {
     /// Known media types shared by outgoing and incoming message parts.
     /// The original contentType stays on the part, including parameters and unknown types.
-    enum MediaType: String, APIModel, Hashable {
+    enum MediaType: String, APIModel, Hashable, CaseIterable {
         case plainText = "text/plain"
         case markdown = "text/markdown"
         case html = "text/html"
@@ -41,12 +41,15 @@ public extension ChatMessagePart {
 
     package var normalizedContentType: String? {
         guard let contentType else { return nil }
-        
-        let name = contentType
+        let name = Self.normalize(contentType)
+        return name.isEmpty ? nil : name
+    }
+
+    package static func normalize(_ contentType: String) -> String {
+        contentType
             .prefix { $0 != ";" }
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        
-        return name.isEmpty ? nil : name.lowercased()
+            .lowercased()
     }
 
     init(value: String, contentType: MediaType, requestId: String? = nil, name: String? = nil) {

@@ -244,6 +244,70 @@ content type and parameters, name, request ID, and value. Incomplete requests st
 `.unavailable` until the stream supplies the missing data. Unknown display functions
 stay within `.clientFunction` and carry their arguments as `JSONValue`.
 
+## Custom chat views
+
+Pair each identifier with the model that decodes its JSON. Swift infers the
+closure's argument type from the identifier. Include the second argument when
+you need message metadata or a way to send a reply.
+
+```swift
+import SwiftUI
+import AgentsClient
+import AgentsModels
+import AgentsUI
+
+struct Invoice: Decodable, Sendable {
+    let number: Int
+}
+
+extension AgentMediaType<Invoice> {
+    static let invoice: Self = "application/vnd.example.invoice+json"
+}
+
+extension ClientFunction.Name<Invoice> {
+    static let showInvoice: Self = "showInvoice"
+}
+
+struct Chat: View {
+    let client: AgentsClient
+
+    var body: some View {
+        AgentsHostScreen(client: client)
+            .agentsClientFunction(.showInvoice) { invoice in
+                Text("Invoice #\(invoice.number)")
+            }
+            .agentsMediaType(.invoice) { invoice, context in
+                VStack {
+                    Text("Invoice #\(invoice.number)")
+
+                    if let responder = context.responder {
+                        Button("Show details") {
+                            responder.send("Show details for invoice #\(invoice.number)")
+                        }
+                    }
+                }
+            }
+    }
+}
+```
+
+Attach modifiers to `AgentsHostScreen`, `SessionScreen` or an ancestor. The
+closest registration for each identifier wins. Function names are case-sensitive.
+Media types ignore case and parameters. Built-in identifiers include
+`.showWeather` (`WeatherReport`), `.markdown` (`String`), `.multipleChoice`
+(`MultipleChoice`) and `.png` (`AgentImage`, either bytes or a URL).
+
+The view replaces the entire part, including its caption. If decoding fails,
+the SDK waits for streaming to finish, then uses its built-in view or a generic
+unavailable message. Keep view builders free of side effects. Streaming and
+history loading can rebuild them.
+
+`context.responder` is available on the latest completed assistant message
+when the session can accept an ordinary reply and no operation is pending.
+Sending clears the draft and stale controls are ignored. For multiple choices
+and confirmations, send an original label. Workflow requests and responses
+remain under the session's control.
+
 ## Moving SSE support into NetworkClient later
 
 The implementation contains detailed comments at the transport boundaries:

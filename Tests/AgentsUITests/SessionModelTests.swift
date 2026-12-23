@@ -301,6 +301,79 @@ struct SessionModelTests {
         #expect(api.sent == [ChatRequest(text: "Yes"), ChatRequest(text: "Unknown"), ChatRequest(text: "Hi")])
     }
 
+    @Test func customRepliesRequireAnActiveUnblockedAssistantMessage() async throws {
+        let part = ChatMessagePart(value: "{}", contentType: "application/vnd.example.invoice+json")
+        let card = Prompt.assistant(part)
+        let conversations: [DexConversation] = [
+            .init(readOnly: true, messages: [card]),
+            .init(usage: .init(questionsUsedCount: 1, questionsLimitCount: 1), messages: [card]),
+            .init(messages: [card, done]),
+            .init(messages: [card, Prompt.user("Answer")]),
+            .init(messages: [Prompt.assistant(.init(value: #"{"options":[]}"#, contentType: .multipleChoice))]),
+            .init(messages: [Prompt.assistant(part, Prompt.otp)]),
+            .init(messages: [Prompt.assistant(part, Prompt.future)])
+        ]
+
+        for conversation in conversations {
+            let api = SessionAPI(loads: [conversation])
+            let model = try await open(api, policy: .sendInCurrentChat)
+            let row = try #require(model.messages.first)
+            #expect(model.contentResponder(for: row.items[0], in: row.id) == nil)
+            #expect(api.sent.isEmpty)
+        }
+    }
+
+    @Test func customReplySendsOrdinaryTextOnceAndRejectsStaleControls() async throws {
+        let card = Prompt.assistant(.init(value: "{}", contentType: .clientFunction, name: "showScore"))
+        let api = SessionAPI(loads: [.init(messages: [card])], turns: [.completed(done)])
+        let model = try await open(api, policy: .offerNewChat)
+        model.selectedAgent = AgentInfo(name: "operator")
+
+        let row = try #require(model.messages.first)
+        let reply = try #require(model.contentResponder(for: row.items[0], in: row.id))
+        var started = 0
+        let token = model.sendStarted.sink { started += 1 }
+        defer { token.cancel() }
+
+        reply.send("   ")
+        reply.send(String(repeating: "a", count: 2_001))
+        reply.send(String(repeating: "🌦", count: 1_001))
+        #expect(started == 0)
+
+        reply.send("Show details")
+        #expect(model.contentResponder(for: row.items[0], in: row.id) == nil)
+        reply.send("Duplicate")
+        try await wait { !model.isSending }
+        reply.send("Too late")
+        #expect(started == 1)
+        #expect(api.sent == [ChatRequest(text: "Show details", agentName: "operator")])
+        #expect(api.sentTo == [api.id])
+
+        let latest = try #require(model.messages.last)
+        let stale = try #require(model.contentResponder(for: latest.items[0], in: latest.id))
+        model.assume(chatId: nil)
+        stale.send("Wrong session")
+        #expect(!model.isSending)
+        #expect(api.sent.count == 1)
+    }
+
+    @Test(arguments: [
+        ChatMessagePart(value: #"{"options":["Yes","No"]}"#, contentType: .multipleChoice),
+        ChatMessagePart(value: "{}", contentType: .confirmation)
+    ])
+    func overriddenChoicesStillValidateTheOriginalOptions(_ part: ChatMessagePart) async throws {
+        let api = SessionAPI(loads: [.init(messages: [Prompt.assistant(part)])], turns: [.completed(done)])
+        let model = try await open(api, policy: .sendInCurrentChat)
+        let row = try #require(model.messages.first)
+        let reply = try #require(model.contentResponder(for: row.items[0], in: row.id))
+
+        reply.send("Other")
+        #expect(!model.isSending)
+        reply.send("Yes")
+        try await wait { !model.isSending }
+        #expect(api.sent == [ChatRequest(text: "Yes")])
+    }
+
     @Test(arguments: [PendingChoicePolicy.sendInCurrentChat, .offerNewChat])
     func fullWorkflowWithAnOTPRetryUsesEachNewCheckpoint(policy: PendingChoicePolicy) async throws {
         var retry = Prompt.otp

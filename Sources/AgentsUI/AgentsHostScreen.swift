@@ -32,7 +32,7 @@ public struct AgentsHostConfiguration {
         theme: Theme = .default,
         disclaimer: String? = String(.screen(.session(.erroneousAgentDisclaimer))),
         dismissBehavior: DismissBehavior = .invalid,
-        pendingChoicePolicy: PendingChoicePolicy = .offerNewChat
+        pendingChoicePolicy: PendingChoicePolicy = .sendInCurrentChat
     ) {
         self.theme = theme
         self.disclaimer = disclaimer
