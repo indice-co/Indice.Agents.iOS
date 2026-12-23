@@ -4,13 +4,13 @@ import AgentsModels
 import OSLog
 #endif
 
-/// One entry per mounted custom part. An unrelated streaming delta or a change
-/// in reply eligibility can rebuild a view without invalidating its payload.
+/// One entry per mounted part or pending operation. The session can validate
+/// an operation offscreen and share its decoded request with the renderer.
 @MainActor
 final class ContentPayloadCache {
     private var part: ChatMessagePart?
     private var payloadType: ObjectIdentifier?
-    private var value: (any Decodable & Sendable)?
+    private var value: (any Sendable)?
 
     #if DEBUG
     private var pendingFailure: String?
@@ -21,15 +21,42 @@ final class ContentPayloadCache {
         from input: ContentInput,
         delivery: ChatSessionService.Message.Delivery
     ) -> Payload? {
-        if part != input.part || payloadType != ObjectIdentifier(type) {
-            part = input.part
+        cached(type, part: input.part, key: input.key, delivery: delivery) {
+            try input.decode(type)
+        }
+    }
+
+    func decode<Request, Response>(
+        _ operation: AgentOperation<Request, Response>,
+        from part: ChatMessagePart,
+        delivery: ChatSessionService.Message.Delivery
+    ) -> AgentOperation<Request, Response>.Call? {
+        cached(
+            AgentOperation<Request, Response>.Call.self,
+            part: part,
+            key: .operation(operation.rawValue),
+            delivery: delivery
+        ) {
+            try operation.decode(part)
+        }
+    }
+
+    private func cached<Payload: Sendable>(
+        _ type: Payload.Type,
+        part: ChatMessagePart,
+        key: @autoclosure () -> ContentKey?,
+        delivery: ChatSessionService.Message.Delivery,
+        decode: () throws -> Payload
+    ) -> Payload? {
+        if self.part != part || payloadType != ObjectIdentifier(type) {
+            self.part = part
             payloadType = ObjectIdentifier(type)
             #if DEBUG
             pendingFailure = nil
             #endif
 
             do {
-                value = try input.decode(type)
+                value = try decode()
             } catch {
                 value = nil
                 #if DEBUG
@@ -39,7 +66,7 @@ final class ContentPayloadCache {
         }
 
         #if DEBUG
-        if delivery == .complete, let pendingFailure, let key = input.key {
+        if delivery == .complete, let pendingFailure, let key = key() {
             // Identifier and coding path may originate on the server. Never
             // interpolate the payload or an arbitrary decoder's error text.
             let logger = Logger(subsystem: "Indice.Agents", category: "Content")

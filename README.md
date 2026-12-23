@@ -183,6 +183,82 @@ own. Read-only conversations and exhausted session limits disable both ways of
 submitting. A refused turn can end with `done` and `limitReached` set to true.
 The session removes the local echo and keeps the response in `lastResponse`.
 
+### Custom workflow operations
+
+Use `.agentsOperation` for a workflow that expects a structured answer. The
+case-sensitive name must match the server's port. The request model only needs
+to decode and the response model only needs to encode.
+
+```swift
+import SwiftUI
+import AgentsClient
+import AgentsModels
+import AgentsUI
+
+struct ReviewRequest: Decodable, Sendable {
+    let number: Int
+}
+
+struct ReviewResponse: Encodable, Sendable {
+    let approved: Bool
+}
+
+extension AgentOperation<ReviewRequest, ReviewResponse> {
+    static let reviewInvoice: Self = "ReviewInvoice"
+}
+
+struct InvoiceChat: View {
+    let client: AgentsClient
+
+    var body: some View {
+        AgentsHostScreen(client: client)
+            .agentsOperation(.reviewInvoice, composer: .disabled) { request, context in
+                VStack {
+                    Text("Invoice #\(request.number)")
+
+                    if let responder = context.responder {
+                        Button("Approve") {
+                            responder.respond(.init(approved: true), displayText: "Approved")
+                        }
+                        Button("Decline") {
+                            responder.respond(.init(approved: false), displayText: "Declined")
+                        }
+                    }
+                }
+            }
+    }
+}
+```
+
+Attach the modifier to the host, a standalone `SessionScreen` or their ancestor.
+The closest registration wins. The five built-in operations retain their SDK
+controls. An unregistered operation keeps the ordinary unknown-operation behavior.
+
+- The default `.ordinaryMessages` allows text under `PendingChoicePolicy`.
+  The composer sends ordinary messages without a structured answer.
+- `.disabled` locks the editor while the request is pending. The custom view
+  provides the action. An accepted answer clears the draft.
+- Only the active completed request in a writable session has a responder.
+  Earlier requests still render. A malformed registered request shows a generic
+  placeholder and blocks replies. Streaming and history loading never submit answers.
+- Start app-specific work from user actions. The app owns asynchronous work and
+  cancellation. Call `respond` on the main actor when the result is ready.
+  Stale, blocked and unencodable replies are silently ignored. Keep secrets
+  out of `displayText`, which is shown in chat and saved in history.
+
+With `AgentsClient` alone, decode the original `ChatMessagePart` and use the
+resulting call to build a turn. The SDK accepts the request object directly,
+under `data` or under `data.value`. Envelope keys also accept PascalCase.
+The part's original request ID accompanies both the text and the JSON answer.
+
+```swift
+let operation = AgentOperation<ReviewRequest, ReviewResponse>.reviewInvoice
+let call = try operation.decode(part)
+// After the user approves call.request.number
+let turn = try call.response(.init(approved: true), displayText: "Approved")
+try await conversation.sendStream(request: turn)
+```
+
 ## Rendering message content
 
 Use each service message's `items` array to render the ordered `content.parts`.

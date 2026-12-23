@@ -1,4 +1,5 @@
 import SwiftUI
+import AgentsClient
 import AgentsModels
 
 extension EnvironmentValues {
@@ -8,9 +9,15 @@ extension EnvironmentValues {
 struct ContentRegistry {
     // The host can register unrelated view types at any ancestor. Erase only
     // the selected custom view so the SDK's row and fallback retain their types.
-    typealias Renderer = @MainActor (ContentInput, AgentsContentContext, ContentPayloadCache) -> AnyView?
+    typealias Renderer = @MainActor (
+        ContentInput,
+        AgentsContentContext,
+        ContentPayloadCache,
+        SessionModel.ActiveRegistration?
+    ) -> AnyView?
 
     private var renderers: [ContentKey: Renderer] = [:]
+    private(set) var operations: [String: OperationContract] = [:]
 
     var isEmpty: Bool { renderers.isEmpty }
 
@@ -22,7 +29,7 @@ struct ContentRegistry {
         _ key: ContentKey,
         content: @escaping @MainActor (Payload, AgentsContentContext) -> Content
     ) {
-        renderers[key] = { input, context, cache in
+        renderers[key] = { input, context, cache, _ in
             guard let payload = cache.decode(Payload.self, from: input, delivery: context.delivery) else {
                 return nil
             }
@@ -30,9 +37,46 @@ struct ContentRegistry {
             return AnyView(content(payload, context))
         }
     }
+
+    mutating func register<Request, Response, Content: View>(
+        _ operation: AgentOperation<Request, Response>,
+        composer: AgentOperation<Request, Response>.Composer,
+        content: @escaping @MainActor (Request, AgentsOperationContext<Response>) -> Content
+    ) {
+        let name = operation.rawValue
+        guard OperationName(rawValue: name) == nil else { return }
+
+        operations[name] = OperationContract(operation, composer: composer)
+        renderers[.operation(name)] = { input, message, cache, registration in
+            guard let call = cache.decode(operation, from: input.part, delivery: message.delivery) else {
+                return nil
+            }
+
+            let context = AgentsOperationContext(
+                message: message,
+                requestID: call.requestID,
+                responder: registration?.responder(for: call)
+            )
+            return AnyView(content(call.request, context).id(call.requestID))
+        }
+    }
 }
 
 public extension View {
+    /// Registers a custom workflow port for this chat. The closest registration
+    /// wins. The five built-in operations keep their SDK controls.
+    /// The composer accepts ordinary messages by default. A malformed registered
+    /// request blocks replies. History and streaming never trigger submission.
+    func agentsOperation<Request, Response, Content: View>(
+        _ operation: AgentOperation<Request, Response>,
+        composer: AgentOperation<Request, Response>.Composer = .ordinaryMessages,
+        @ViewBuilder content: @escaping @MainActor (Request, AgentsOperationContext<Response>) -> Content
+    ) -> some View {
+        transformEnvironment(\.agentsContentRegistry) { registry in
+            registry.register(operation, composer: composer, content: content)
+        }
+    }
+
     /// Renders a one-way client function. The closest registration wins.
     /// If decoding fails the SDK handles the part. Rendering never sends a reply.
     func agentsClientFunction<Arguments, Content: View>(

@@ -17,6 +17,7 @@ public struct SessionScreen<
     
     @Environment(\.eventBus) private var eventBus
     @Environment(\.agentsUITheme) private var theme
+    @Environment(\.agentsContentRegistry) private var registry
     
     @StateObject private var model: SessionModel
     
@@ -32,7 +33,7 @@ public struct SessionScreen<
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .isEmpty
         
-        return hasMessage && model.canSubmit
+        return hasMessage && model.canSubmitDraft
     }
     
     private var message: Binding<String> {
@@ -83,6 +84,8 @@ public struct SessionScreen<
         .onReceive(eventBus.events,   perform: handle(event:))
         .scrollToBottom(trigger: model.messages.last?.id)
         .environment(\.chatSession, model)
+        .onAppear { model.configureOperations(registry.operations) }
+        .onChange(of: registry.operations) { model.configureOperations($0) }
         .onReceive(model.sendStarted) { clearDraft() }
         .onChange(of: model.sessionID) { id in
             decision = nil
@@ -96,7 +99,7 @@ public struct SessionScreen<
                     if let moved = model.openNewChat(draft: draft, for: current) { draft = moved }
                 }
             }
-            Button(String(.screen(.session(current.offersNewChat ? .sendAnyway : .sendDraft)))) {
+            Button(current.sendTitle) {
                 _ = model.submit(draft: draft, confirming: current)
             }
             Button(String(.screen(.session(current.offersNewChat ? .cancel : .keepEditing))), role: .cancel) {}
@@ -240,6 +243,7 @@ private extension SessionScreen {
                 agentsList: model.agents,
                 usage: model.metadata.usage,
                 isOTP: model.pendingOperation?.isOTP == true,
+                isComposerDisabled: model.pendingOperation?.disablesComposer == true,
                 isSending: model.isSending,
                 canSend: canSendMessage,
                 send: submit,
@@ -266,7 +270,13 @@ private extension SessionScreen {
 }
 
 private extension SessionModel.Decision {
+    var sendTitle: String {
+        if case .custom = operation?.kind { return String(.screen(.session(.sendDraft))) }
+        return String(.screen(.session(offersNewChat ? .sendAnyway : .sendDraft)))
+    }
+
     var explanation: String {
+        if let operation, case .custom = operation.kind { return operation.prompt }
         guard offersNewChat else {
             return operation?.prompt ?? String(.screen(.session(.ordinaryMessage)))
         }

@@ -17,6 +17,10 @@ private extension ClientFunction.Name<Invoice> {
     static let showInvoice: Self = "showInvoice"
 }
 
+private extension AgentOperation<Invoice, Bool> {
+    static let reviewInvoice: Self = "ReviewInvoice"
+}
+
 /// Exercise the modifiers as a consumer, without access to the internal registry.
 @MainActor
 struct ContentRenderingTests {
@@ -96,6 +100,42 @@ struct ContentRenderingTests {
         state.message.delivery = .complete
         try await wait(in: window) { markers(in: window).first?.messageContext?.delivery == .complete }
         #expect(markers(in: window).first?.messageContext?.messageID == message.id)
+    }
+
+    @Test func streamingOperationsRenderOnlyTypedRequestsAndNeverAnswerFromStandaloneRows() async throws {
+        let partial = Prompt.part("ReviewInvoice", "{")
+        let message = ChatSessionService.Message(value: Prompt.assistant(partial), delivery: .streaming)
+        let state = RowState(message)
+        let screen = StreamingRow(state: state)
+            .agentsOperation(.reviewInvoice, composer: .disabled) { invoice, context in
+                if context.responder != nil {
+                    Marker("unexpected action")
+                } else {
+                    Marker(context.isStreaming ? "loading" : "\(invoice.number) \(context.requestID)")
+                }
+            }
+            .agentsOperation(.reviewInvoice) { _, _ in Marker("shadowed") }
+            .agentsOperation(AgentOperation<JSONValue, Bool>(rawValue: "PaymentRequest")) { _, _ in
+                Marker("built-in")
+            }
+
+        let window = show(screen)
+        defer { window.isHidden = true }
+        #expect(markers(in: window).isEmpty)
+
+        let complete = Prompt.part("ReviewInvoice", #"{"data":{"number":42}}"#)
+        state.message.value.content?.parts = [
+            Prompt.part("ReviewInvoice", "{}"),
+            Prompt.part("ReviewInvoice", #"{"number":0}"#, id: " "),
+            Prompt.payment,
+            complete
+        ]
+        try await wait(in: window) { markers(in: window).map(\.name) == ["loading"] }
+
+        state.message.delivery = .complete
+        try await wait(in: window) { markers(in: window).map(\.name) == ["42 \(Prompt.id)"] }
+        state.message.value.role = .user
+        try await wait(in: window) { markers(in: window).isEmpty }
     }
 
     private final class RowState: ObservableObject {

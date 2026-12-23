@@ -5,6 +5,7 @@ import AgentsModels
 enum ContentKey: Hashable, Sendable {
     case mediaType(String)
     case clientFunction(String)
+    case operation(String)
 
     static func display<Payload>(_ type: AgentMediaType<Payload>) -> Self {
         .mediaType(type.rawValue)
@@ -44,6 +45,12 @@ extension ChatMessagePart.MediaType {
 struct ContentInput {
     let item: ChatContentItem
     let part: ChatMessagePart
+
+    func rendererKey(for role: DexChatRole?) -> ContentKey? {
+        guard part.mediaType == .functionCallRequest else { return key }
+        guard role == .assistant, case .custom = item.content, let name = part.name else { return nil }
+        return .operation(name)
+    }
 
     var key: ContentKey? {
         // A text part may contain a data URI. Route the decoded format, while

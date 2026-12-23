@@ -9,6 +9,7 @@ struct PendingOperation: Equatable {
 
     enum Kind: Equatable {
         case known(Operation)
+        case custom(ChatMessagePart, OperationContract)
         case unknown(ChatMessagePart)
         case unavailable
 
@@ -39,6 +40,11 @@ struct PendingOperation: Equatable {
 
     var isOTP: Bool { kind.isOTP }
 
+    var disablesComposer: Bool {
+        guard case .custom(_, let contract) = kind else { return false }
+        return contract.disablesComposer
+    }
+
     var prompt: String {
         switch kind {
         case .known(.userInputRequest(let message)), .known(.challengeRequestPort(let message)): message
@@ -46,6 +52,7 @@ struct PendingOperation: Equatable {
         case .known(.operationRequest): String(.screen(.session(.operationPrompt)))
         case .known(.paymentRequest): String(.screen(.session(.paymentPrompt)))
         case .unknown(let part): part.name ?? ""
+        case .custom: String(.screen(.session(.customOperation)))
         case .unavailable: String(.screen(.session(.requestUnavailable)))
         }
     }
@@ -77,7 +84,7 @@ struct PendingOperation: Equatable {
 
     func isUnmatched(_ text: String) -> Bool {
         switch kind {
-        case .unknown: true
+        case .unknown, .custom: true
         case .known(.operationRequest), .known(.paymentRequest): !choices.contains { $0.matches(text) }
         default: false
         }
@@ -105,7 +112,8 @@ struct PendingOperation: Equatable {
             response = .challengeRequestPort(userInput: text)
         case .known(.otpRequest(let challengeCode, _)):
             response = .otpRequest(challengeCode: challengeCode, otp: text)
-        case .unknown:
+        case .unknown, .custom:
+            guard !disablesComposer else { throw ReplyError.invalidRequest }
             return ChatRequest(text: text, agentName: agentName)
         case .unavailable:
             throw ReplyError.invalidRequest

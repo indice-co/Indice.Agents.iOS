@@ -62,6 +62,54 @@ struct SessionScreenTests {
         #expect(api.sent == [ChatRequest(text: "Tomorrow?")])
     }
 
+    @Test func registeredOperationControlsTheComposerAndSendsThroughTheSession() async throws {
+        struct Review: Decodable, Sendable {
+            let number: Int
+        }
+        struct Answer: Encodable, Sendable {
+            let approved: Bool
+        }
+
+        let operation: AgentOperation<Review, Answer> = "ReviewInvoice"
+        let part = Prompt.part(operation.rawValue, #"{"data":{"number":42}}"#)
+        let api = SessionAPI(
+            loads: [.init(messages: [Prompt.assistant(part)])],
+            turns: [.completed(Prompt.assistant(.plainText("Done"), id: "finished"))]
+        )
+        var current: AgentsOperationContext<Answer>?
+        let screen = SessionScreen(
+            api.client,
+            agentAvatar: { EmptyView() },
+            emptySessionContent: { EmptyView() }
+        )
+        .agentsOperation(operation, composer: .disabled) { review, context in
+            Text("Review \(review.number)")
+                .onChange(of: context.responder != nil, initial: true) { current = context }
+        }
+        .agentsOperation(operation) { _, _ in Text("Shadowed") }
+
+        let window = try await show(screen, api: api, bus: EventBus())
+        defer { window.isHidden = true }
+        try await waitForLayout(window) { current?.responder != nil }
+        let context = try #require(current)
+        #expect(context.conversationID == api.id)
+        #expect(context.role == .assistant)
+        #expect(context.serverMessageID == "row")
+        #expect(context.delivery == .complete)
+        #expect(context.requestID == Prompt.id)
+        #expect(input(in: window) == nil)
+        #expect(api.sent.isEmpty)
+
+        let responder = try #require(context.responder)
+        responder.respond(.init(approved: true), displayText: "Approved")
+        try await waitForLayout(window) { !api.sent.isEmpty }
+        try await waitForLayout(window) { current?.responder == nil && input(in: window) != nil }
+        let turn = try #require(api.sent.first)
+        #expect(turn.parts?.map(\.requestId) == [Prompt.id, Prompt.id])
+        #expect(turn.parts?.first?.value == "Approved")
+        #expect(turn.parts?.last?.value == #"{"approved":true}"#)
+    }
+
     @Test(arguments: [PendingChoicePolicy.sendInCurrentChat, .offerNewChat])
     func filteringChoicesShowsAndHidesSuggestionsWithoutSending(policy: PendingChoicePolicy) async throws {
         let methods = Prompt.part("PaymentRequest", #"""

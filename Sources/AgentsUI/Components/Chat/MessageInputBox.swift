@@ -21,6 +21,7 @@ struct MessageInputBox: View {
     let agentsList: [AgentInfo]
     let usage: DexChatUsage?
     var isOTP = false
+    var isComposerDisabled = false
     
     var maxCharacters: Int = 2_000
     let isSending: Bool
@@ -35,7 +36,10 @@ struct MessageInputBox: View {
     
     @ViewBuilder
     private func TextInput() -> some View {
-        if #available(iOS 16, macOS 14, *) {
+        if isComposerDisabled {
+            Label(String(.screen(.session(.answerAbove))), systemImage: "lock")
+                .foregroundStyle(.secondary)
+        } else if #available(iOS 16, macOS 14, *) {
             TextField(
                 String(.screen(.session(isOTP ? .otpPrompt : .inputPrompt))),
                 text: $message,
@@ -65,7 +69,7 @@ struct MessageInputBox: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .focused($focus)
                     
-                    if !message.isEmpty {
+                    if !isComposerDisabled, !message.isEmpty {
                         Button(action: { message = "" }) {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundStyle(.gray)
@@ -76,9 +80,14 @@ struct MessageInputBox: View {
                 .padding(.top,     8)
                 .padding(.bottom,  4)
                 .onTapGesture { focus = true }
+                .disabled(isComposerDisabled)
+                .onChange(of: isComposerDisabled) { disabled in
+                    if disabled { focus = false }
+                }
                 
                 HStack {
                     AgentChoice()
+                        .disabled(isComposerDisabled)
                     Spacer()
                     CurrentActionButton()
                 }

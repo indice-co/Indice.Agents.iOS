@@ -68,6 +68,16 @@ public struct MessageItemView: View {
         return ContentInput(item: item, part: part)
     }
 
+    private func activeRegistration(for item: ChatContentItem, key: ContentKey) -> SessionModel.ActiveRegistration? {
+        guard
+            message.delivery == .complete,
+            case .operation(let name) = key,
+            let contract = registry.operations[name]
+        else { return nil }
+
+        return session?.registration(for: item, in: message.id, contract: contract)
+    }
+
     @ViewBuilder
     private func ContentItem(_ item: ChatContentItem) -> some View {
         let fallback = ChatContentItemView(
@@ -78,7 +88,7 @@ public struct MessageItemView: View {
 
         if
             let input = contentInput(for: item),
-            let key = input.key,
+            let key = input.rendererKey(for: message.value.role),
             let renderer = registry[key]
         {
             let context = AgentsContentContext(
@@ -91,8 +101,15 @@ public struct MessageItemView: View {
                 responder: canUseResponderForChoices ? session?.contentResponder(for: item, in: message.id) : nil
             )
 
-            CustomContent(input: input, renderer: renderer, context: context, fallback: fallback)
-                .id(key)
+            CustomContent(
+                input: input,
+                renderer: renderer,
+                context: context,
+                registration: activeRegistration(for: item, key: key),
+                canRespond: canUseResponderForChoices,
+                fallback: fallback
+            )
+            .id(key)
         } else {
             fallback.equatable()
         }
@@ -104,10 +121,13 @@ public struct MessageItemView: View {
         let input: ContentInput
         let renderer: ContentRegistry.Renderer
         let context: AgentsContentContext
+        let registration: SessionModel.ActiveRegistration?
+        let canRespond: Bool
         let fallback: ChatContentItemView
 
         var body: some View {
-            if let view = renderer(input, context, cache) {
+            let payloads = registration?.cache ?? cache
+            if let view = renderer(input, context, payloads, canRespond ? registration : nil) {
                 view
             } else if context.isStreaming {
                 ChatItem.UnavailableType(isLoading: true)

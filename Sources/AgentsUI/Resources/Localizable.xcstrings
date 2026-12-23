@@ -69,6 +69,17 @@
         }
       }
     },
+    "screen.session.choice.custom" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sending here posts a regular chat message. Use the controls in the request to answer it directly."
+          }
+        }
+      }
+    },
     "screen.session.choice.destination" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -230,6 +241,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The reply was interrupted. Check the latest messages before answering again."
+          }
+        }
+      }
+    },
+    "screen.session.operation.answer_above" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Respond to the request above to continue."
           }
         }
       }

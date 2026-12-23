@@ -2,6 +2,9 @@ import Foundation
 import Combine
 import AgentsClient
 import AgentsModels
+#if DEBUG
+import OSLog
+#endif
 
 @MainActor
 final class SessionModel: ProcessorObject {
@@ -19,9 +22,12 @@ final class SessionModel: ProcessorObject {
     @Published private(set) var recoverableDraft: SessionDraft?
     @Published private(set) var sessionID = UUID()
 
-    private(set) var pendingOperation: PendingOperation?
+    @Published private(set) var pendingOperation: PendingOperation?
     private(set) var activeMessageID: UUID?
     let sendStarted = PassthroughSubject<Void, Never>()
+
+    private var operationContracts: [String: OperationContract] = [:]
+    private var activeRegistration: ActiveRegistration?
 
     var agentName: String { client.configuration.agentName }
 
@@ -67,6 +73,7 @@ final class SessionModel: ProcessorObject {
         chat = nil
         messages = []
         historyBeforeRefresh = []
+        activeRegistration = nil
         pendingOperation = nil
         activeMessageID = nil
         metadata = .init(id: chatId)
@@ -106,6 +113,7 @@ final class SessionModel: ProcessorObject {
     }
 
     var canSubmit: Bool { isReady && !isSending && blockedReason == nil }
+    var canSubmitDraft: Bool { canSubmit && pendingOperation?.disablesComposer != true }
 
     var draftContext: SessionDraft.Context {
         .init(sessionID: sessionID, requestId: pendingOperation?.requestId, kind: pendingOperation?.kind)
@@ -167,7 +175,7 @@ extension SessionModel {
 
     func submit(draft: SessionDraft, confirming decision: Decision? = nil) -> Submission {
         let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard canSubmit, !text.isEmpty, let origin = draft.origin, origin.sessionID == sessionID else {
+        guard canSubmitDraft, !text.isEmpty, let origin = draft.origin, origin.sessionID == sessionID else {
             return .unchanged
         }
         let current = self.decision(for: draft)
@@ -297,6 +305,108 @@ struct ChatSelectionResponder {
     }
 }
 
+// MARK: - Custom operations
+
+extension SessionModel {
+    /// One lifetime per active request and contract. A refresh or registration
+    /// change retires captured responders even if the server reuses the same ID.
+    @MainActor
+    final class ActiveRegistration {
+        let source: PendingOperation
+        let contract: OperationContract
+        let cache = ContentPayloadCache()
+
+        private weak var session: SessionModel?
+
+        fileprivate init(session: SessionModel, source: PendingOperation, contract: OperationContract) {
+            self.session = session
+            self.source = source
+            self.contract = contract
+        }
+
+        private var canRespond: Bool {
+            guard let session else { return false }
+            return session.activeRegistration === self && session.canSubmit
+        }
+
+        func responder<Request, Response>(
+            for call: AgentOperation<Request, Response>.Call
+        ) -> AgentsOperationContext<Response>.Responder? {
+            guard canRespond, source.requestId == call.requestID else { return nil }
+
+            return .init { [weak self] answer, text in
+                guard let self, self.canRespond, let session = self.session else { return }
+
+                do {
+                    let request = try call.response(answer, displayText: text, agentName: session.selectedAgent?.name)
+                    _ = session.post(request: request)
+                } catch {
+                    #if DEBUG
+                    Logger(subsystem: "Indice.Agents", category: "Operations")
+                        .debug("Unable to prepare workflow response of type \(String(describing: Response.self), privacy: .public).")
+                    #endif
+                }
+            }
+        }
+    }
+
+    func configureOperations(_ contracts: [String: OperationContract]) {
+        guard contracts != operationContracts else { return }
+        operationContracts = contracts
+        if let chat { updatePendingOperation(in: chat.messages.value) }
+    }
+
+    private func updatePendingOperation(in current: [Message]) {
+        let candidate = PendingOperation.latest(in: current)
+        if let candidate {
+            activeMessageID = candidate.messageID
+        } else if let last = current.last, last.value.role == .assistant, last.delivery == .complete {
+            activeMessageID = last.id
+        } else {
+            activeMessageID = nil
+        }
+
+        guard
+            let candidate,
+            case .unknown(let part) = candidate.kind,
+            let name = part.name,
+            let contract = operationContracts[name]
+        else {
+            activeRegistration = nil
+            if pendingOperation != candidate { pendingOperation = candidate }
+            return
+        }
+
+        if activeRegistration?.source == candidate, activeRegistration?.contract == contract { return }
+
+        let registration = ActiveRegistration(session: self, source: candidate, contract: contract)
+        activeRegistration = registration
+        let valid = contract.canDecode(part, registration.cache)
+        pendingOperation = PendingOperation(
+            messageID: candidate.messageID,
+            itemID: candidate.itemID,
+            requestId: candidate.requestId,
+            kind: valid ? .custom(part, contract) : .unavailable
+        )
+    }
+
+    func registration(
+        for item: ChatContentItem,
+        in messageID: UUID,
+        contract: OperationContract
+    ) -> ActiveRegistration? {
+        guard
+            let active = activeRegistration,
+            active.source.messageID == messageID,
+            active.source.itemID == item.id,
+            active.contract == contract,
+            case .custom(let part) = item.content,
+            active.source.kind == .unknown(part)
+        else { return nil }
+        return active
+    }
+}
+
 // MARK: - Reviewing an unrelated draft in a new chat
 
 extension SessionModel {
@@ -312,7 +422,7 @@ extension SessionModel {
     var canReturnToPreviousChat: Bool { previousChat != nil }
 
     func openNewChat(draft: SessionDraft, for decision: Decision) -> SessionDraft? {
-        guard canSubmit, decision.offersNewChat, self.decision(for: draft) == decision,
+        guard canSubmitDraft, decision.offersNewChat, self.decision(for: draft) == decision,
               let chat, let id = metadata.id else { return nil }
         let keepSession = !client.supports(.history)
         let previous = PreviousChat(
@@ -462,14 +572,7 @@ extension SessionModel {
             .sink { [weak self] current in
                 // Older local rows are for display only. Routing follows the saved window.
                 guard let self else { return }
-                self.pendingOperation = PendingOperation.latest(in: current)
-                if let pending = self.pendingOperation {
-                    self.activeMessageID = pending.messageID
-                } else if let last = current.last, last.value.role == .assistant, last.delivery == .complete {
-                    self.activeMessageID = last.id
-                } else {
-                    self.activeMessageID = nil
-                }
+                self.updatePendingOperation(in: current)
                 self.messages = earlier.isEmpty ? current : earlier + current
             }
             .store(in: &subscriptions)

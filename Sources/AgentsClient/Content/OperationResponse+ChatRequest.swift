@@ -36,9 +36,23 @@ extension ChatRequest {
         displayText: String,
         agentName: String? = nil
     ) throws -> ChatRequest {
+        try operationResponse(
+            payload: response.answer.payload,
+            requestID: requestId,
+            displayText: displayText,
+            agentName: agentName
+        )
+    }
+
+    static func operationResponse(
+        payload: some Encodable,
+        requestID: String,
+        displayText: String,
+        agentName: String?
+    ) throws -> ChatRequest {
         let parts: [ChatMessagePart] = try [
-            .plainText(displayText, requestId: requestId),
-            .functionCallResponse(response, requestId: requestId)
+            .plainText(displayText, requestId: requestID),
+            .encodedJSON(payload, type: .functionCallResponse, requestId: requestID)
         ]
 
         return ChatRequest(parts: parts, agentName: agentName)
