@@ -1,6 +1,7 @@
 #if os(iOS)
 import SwiftUI
 import Testing
+import AgentsClient
 import AgentsModels
 @testable import AgentsUI
 
@@ -108,6 +109,113 @@ struct SessionScreenTests {
         #expect(turn.parts?.map(\.requestId) == [Prompt.id, Prompt.id])
         #expect(turn.parts?.first?.value == "Approved")
         #expect(turn.parts?.last?.value == #"{"approved":true}"#)
+    }
+
+    @Test func builtInSelectionsKeepTheOriginalRequestAndAdvanceToCodeEntry() async throws {
+        let payment = Prompt.part("PaymentRequest", #"""
+        {"methods":["Card one","Card two","Card three","Card four","Card five","Card six"]}
+        """#, id: "payment-2")
+        let api = SessionAPI(
+            loads: [.init(messages: [Prompt.assistant(Prompt.operation)])],
+            turns: [
+                .completed(Prompt.assistant(payment, id: "payment")),
+                .completed(Prompt.assistant(Prompt.otp, id: "otp"))
+            ]
+        )
+
+        var option: AgentsClient::Operation.Info?
+        var operationContext: AgentsBuiltInOperationContext<AgentsClient::Operation.Info>?
+        var paymentContext: AgentsBuiltInOperationContext<String>?
+        var otpID: String?
+        let screen = SessionScreen(
+            api.client,
+            agentAvatar: { EmptyView() },
+            emptySessionContent: { EmptyView() }
+        )
+        .agentsOperation(.operationRequest) { request, context in
+            Text("Pick a service")
+                .onChange(of: context.responder != nil, initial: true) {
+                    option = request.options.first
+                    operationContext = context
+                }
+        }
+        .agentsOperation(.paymentRequest) { request, context in
+            Text(request.methods.joined(separator: ", "))
+                .onChange(of: context.responder != nil, initial: true) { paymentContext = context }
+        }
+        .agentsOperation(.otpRequest) { request, context in
+            Text(request.expirationDate).onAppear { otpID = context.requestID }
+        }
+
+        let window = try await show(screen, api: api, bus: EventBus())
+        defer { window.isHidden = true }
+        try await waitForLayout(window) { operationContext?.responder != nil }
+        let operation = try #require(operationContext?.responder)
+        let pickup = try #require(option)
+        #expect(operationContext?.conversationID == api.id)
+        #expect(operationContext?.serverMessageID == "row")
+        #expect(operationContext?.role == .assistant)
+        #expect(operationContext?.delivery == .complete)
+        #expect(api.sent.isEmpty)
+
+        operation.select(pickup)
+        operation.select(pickup)
+        try await waitForLayout(window) { operationContext?.responder == nil && paymentContext?.responder != nil }
+        #expect(api.sent.count == 1)
+        let first = try #require(api.sent.first?.parts)
+        #expect(first.map(\.requestId) == [Prompt.id, Prompt.id])
+        #expect(first.first?.value == "Service pickup")
+        #expect(first.last?.value == #"{"selectedOperation":"PICKUP"}"#)
+
+        let method = try #require(paymentContext?.responder)
+        let editor = try #require(input(in: window))
+        editor.insertText("car")
+        try await waitForLayout(window) { hasSuggestions(in: window) }
+        operation.select(pickup)
+        method.select("Cheque")
+        #expect(editor.text == "car")
+
+        method.select("Card two")
+        try await waitForLayout(window) {
+            paymentContext?.responder == nil && otpID == Prompt.otp.requestId &&
+                input(in: window)?.textContentType == .oneTimeCode
+        }
+        #expect(input(in: window)?.text.isEmpty == true)
+        #expect(api.sent.count == 2)
+        let second = try #require(api.sent.last?.parts)
+        #expect(second.map(\.requestId) == ["payment-2", "payment-2"])
+        #expect(second.first?.value == "Card two")
+        #expect(second.last?.value == #"{"method":"Card two"}"#)
+    }
+
+    @Test func inactiveOrEmptyBuiltInChoicesRenderWithoutAResponder() async throws {
+        let empty = Prompt.part("PaymentRequest", #"{"methods":[]}"#)
+        let cases: [DexConversation] = [
+            .init(messages: [Prompt.assistant(empty)]),
+            .init(messages: [Prompt.assistant(Prompt.payment, Prompt.input)]),
+            .init(messages: [Prompt.assistant(Prompt.payment), Prompt.assistant(Prompt.input, id: "later")]),
+            .init(readOnly: true, messages: [Prompt.assistant(Prompt.payment)]),
+            .init(usage: .init(questionsUsedCount: 1, questionsLimitCount: 1), messages: [Prompt.assistant(Prompt.payment)])
+        ]
+
+        for conversation in cases {
+            let api = SessionAPI(loads: [conversation])
+            var current: AgentsBuiltInOperationContext<String>?
+            let screen = SessionScreen(
+                api.client,
+                agentAvatar: { EmptyView() },
+                emptySessionContent: { EmptyView() }
+            )
+            .agentsOperation(.paymentRequest) { _, context in
+                Text("Payment").onAppear { current = context }
+            }
+
+            let window = try await show(screen, api: api, bus: EventBus())
+            defer { window.isHidden = true }
+            try await waitForLayout(window) { current != nil }
+            #expect(current?.responder == nil)
+            #expect(api.sent.isEmpty)
+        }
     }
 
     private func hasSuggestions(in window: UIWindow) -> Bool {

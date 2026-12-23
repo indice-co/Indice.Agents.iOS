@@ -29,9 +29,11 @@ public struct MessageItemView: View {
     public var body: some View {
         VStack(alignment: isUser ? .trailing : .leading, spacing: 6) {
             ForEach(message.items) { item in
-                ContentItem(item)
+                let responder = canUseResponderForChoices ? session?.responder(for: item, in: message.id) : nil
+
+                ContentItem(item, responder: responder)
                     .modifier(BackgroundApplier(isUser: isUser))
-                    .withChatResponder(canUseResponderForChoices ? session?.responder(for: item, in: message.id) : nil)
+                    .withChatResponder(responder)
                     .transition(.opacity)
                     .animation(.default, value: item)
             }
@@ -64,7 +66,7 @@ public struct MessageItemView: View {
     }
     
     private func contentInput(for item: ChatContentItem) -> ContentInput? {
-        guard !registry.isEmpty, let part = message.value.content?.parts?[item.id] else { return nil }
+        guard registry.hasPayloadRenderers, let part = message.value.content?.parts?[item.id] else { return nil }
         return ContentInput(item: item, part: part)
     }
 
@@ -79,7 +81,21 @@ public struct MessageItemView: View {
     }
 
     @ViewBuilder
-    private func ContentItem(_ item: ChatContentItem) -> some View {
+    private func ContentItem(_ item: ChatContentItem, responder: ChatSelectionResponder?) -> some View {
+        if let view = registry.builtIns.render(
+            item,
+            in: message,
+            conversationID: session?.metadata.id,
+            responder: responder
+        ) {
+            view
+        } else {
+            PayloadItem(item)
+        }
+    }
+
+    @ViewBuilder
+    private func PayloadItem(_ item: ChatContentItem) -> some View {
         let fallback = ChatContentItemView(
             item: item,
             isStreaming: message.delivery == .streaming,

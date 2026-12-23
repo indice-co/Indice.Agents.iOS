@@ -231,8 +231,9 @@ struct InvoiceChat: View {
 ```
 
 Attach the modifier to the host, a standalone `SessionScreen` or their ancestor.
-The closest registration wins. The five built-in operations retain their SDK
-controls. An unregistered operation keeps the ordinary unknown-operation behavior.
+The closest registration wins. The SDK reserves the five built-in names for
+[presentation overrides](#customizing-built-in-operations). An unregistered
+custom operation keeps the ordinary unknown-operation behavior.
 
 - The default `.ordinaryMessages` allows text under `PendingChoicePolicy`.
   The composer sends ordinary messages without a structured answer.
@@ -308,6 +309,51 @@ or request change. `.valid` uses the same correlated response as an inline answe
 Neither result falls back to plain text or triggers the new-chat choice dialog.
 If the request ends while the user is typing, the SDK asks before sending the
 draft as a regular chat message.
+
+### Customizing built-in operations
+
+Use the built-in name with `.agentsOperation` to replace a single request's
+view. Swift infers the request and available actions. The SDK keeps control of
+the composer, suggestions, request ID and response encoding.
+
+```swift
+struct PaymentChat: View {
+    let client: AgentsClient
+
+    var body: some View {
+        AgentsHostScreen(client: client)
+            .agentsOperation(.paymentRequest) { request, context in
+                VStack(alignment: .leading) {
+                    ForEach(request.methods, id: \.self) { method in
+                        Button(method) {
+                            context.responder?.select(method)
+                        }
+                        .disabled(context.responder == nil)
+                    }
+                }
+            }
+            .agentsOperation(.userInputRequest) { request, _ in
+                Text(request.message).font(.headline)
+            }
+    }
+}
+```
+
+| Built-in name | Request data | How the user answers |
+|---|---|---|
+| `.operationRequest` | `request.options` with `operation` and `description` | `context.responder?.select(option)` or the composer |
+| `.paymentRequest` | `request.methods` | `context.responder?.select(method)` or the composer |
+| `.userInputRequest` | `request.message` | Composer |
+| `.challengeRequestPort` | `request.message` | Composer |
+| `.otpRequest` | `request.expirationDate` | One-time code entry with “Code sent” in the transcript |
+
+Only the two choice views expose `context.responder`. It is available for the
+active, completed request with at least one choice in a writable session.
+Pass an original choice from the request on a user action. The SDK ignores
+stale or unlisted selections and clears the draft when a send starts.
+
+The closest override wins. Each unregistered built-in keeps its default view.
+Incomplete or malformed requests keep the SDK's loading or unavailable state.
 
 ## Rendering message content
 

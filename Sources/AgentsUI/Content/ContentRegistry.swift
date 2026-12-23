@@ -18,8 +18,9 @@ struct ContentRegistry {
 
     private var renderers: [ContentKey: Renderer] = [:]
     private(set) var operations: [String: OperationContract] = [:]
+    var builtIns = BuiltInOperationViews()
 
-    var isEmpty: Bool { renderers.isEmpty }
+    var hasPayloadRenderers: Bool { !renderers.isEmpty }
 
     subscript(key: ContentKey) -> Renderer? {
         renderers[key]
@@ -64,7 +65,7 @@ struct ContentRegistry {
 
 public extension View {
     /// Registers a custom workflow port for this chat. The closest registration
-    /// wins. The five built-in operations keep their SDK controls.
+    /// wins. Built-in names are reserved for presentation overrides.
     /// The composer accepts ordinary messages by default. A malformed registered
     /// request blocks replies. History and streaming never trigger submission.
     func agentsOperation<Request, Response, Content: View>(

@@ -138,6 +138,77 @@ struct ContentRenderingTests {
         try await wait(in: window) { markers(in: window).isEmpty }
     }
 
+    @Test func builtInOverridesReceiveTypedRequestsWithoutEnablingStandaloneSelections() async throws {
+        let payment = Prompt.part("PaymentRequest", #"{"Data":{"Value":{"Methods":["Card","Cash"]}}}"#)
+        let message = ChatSessionService.Message(value: Prompt.assistant(
+            Prompt.operation, payment, Prompt.input, Prompt.challenge, Prompt.otp
+        ))
+        let screen = MessageItemView(message: message, canUseResponderForChoices: true)
+            .agentsOperation(.operationRequest) { request, context in
+                if context.responder != nil {
+                    Marker("unexpected operation action")
+                } else {
+                    ForEach(request.options, id: \.self) { option in
+                        Marker("\(option.operation) \(option.description)")
+                    }
+                }
+            }
+            .agentsOperation(.paymentRequest) { request, context in
+                Marker(context.responder == nil ? request.methods.joined(separator: ",") : "unexpected payment action")
+            }
+            .agentsOperation(.paymentRequest) { _, _ in Marker("shadowed") }
+            .agentsOperation(.userInputRequest) { request, context in
+                Marker("input \(request.message) \(context.requestID)")
+            }
+            .agentsOperation(.challengeRequestPort) { request, context in
+                Marker("challenge \(request.message) \(context.messageID)")
+            }
+            .agentsOperation(.otpRequest) { request, context in
+                Marker("\(request.expirationDate) \(context.requestID)")
+            }
+
+        let window = show(screen)
+        defer { window.isHidden = true }
+        try await wait(in: window) { markers(in: window).count == 5 }
+
+        #expect(Set(markers(in: window).map(\.name)) == [
+            "PICKUP Service pickup",
+            "Card,Cash",
+            "input Case number? \(Prompt.id)",
+            "challenge Owner? \(message.id)",
+            "2020-01-01T00:00:00Z otp:checkpoint-3"
+        ])
+    }
+
+    @Test func builtInOverridesOnlyRenderValidatedAssistantRequests() async throws {
+        let invalid = Prompt.part("PaymentRequest", #"{"methods":[null]}"#)
+        let missingID = Prompt.part("PaymentRequest", #"{"methods":["Card"]}"#, id: " ")
+        let state = RowState(.init(value: Prompt.assistant(invalid, missingID), delivery: .streaming))
+        let screen = StreamingRow(state: state)
+            .agentsOperation(.paymentRequest) { _, context in
+                if context.responder != nil {
+                    Marker("unexpected action")
+                } else {
+                    Marker(context.isStreaming ? "streaming" : context.requestID)
+                }
+            }
+            .agentsOperation(AgentOperation<JSONValue, Bool>(rawValue: "PaymentRequest")) { _, _ in
+                Marker("reserved name")
+            }
+            .agentsMediaType(AgentMediaType<JSONValue>(.functionCallRequest)) { _ in Marker("workflow") }
+
+        let window = show(screen)
+        defer { window.isHidden = true }
+        #expect(markers(in: window).isEmpty)
+
+        state.message.value.content?.parts = [Prompt.payment, missingID]
+        try await wait(in: window) { markers(in: window).map(\.name) == ["streaming"] }
+        state.message.delivery = .complete
+        try await wait(in: window) { markers(in: window).map(\.name) == [Prompt.id] }
+        state.message.value.role = .user
+        try await wait(in: window) { markers(in: window).isEmpty }
+    }
+
     private final class RowState: ObservableObject {
         @Published var message: ChatSessionService.Message
 
