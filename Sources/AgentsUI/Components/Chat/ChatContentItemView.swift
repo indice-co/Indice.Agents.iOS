@@ -130,11 +130,17 @@ public struct ChatContentItemView: View, Equatable {
                     assistantText: assistantText ?? "")
                 .id(requestId)
                 
-            case .clientFunction, .file, .stripePayment, .vivaPayment, .custom, .unsupported, .unavailable:
+            case .clientFunction,
+                 .file,
+                 .stripePayment,
+                 .vivaPayment,
+                 .custom,
+                 .unsupported,
+                 .unavailable:
                 ChatItem.UnavailableType(isLoading: isStreaming)
             }
             
-            if let caption {
+            if let caption, !caption.isEmpty {
                 Text(caption)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -144,7 +150,14 @@ public struct ChatContentItemView: View, Equatable {
 
     private var caption: String? {
         switch item.content {
-        case .operation, .clientFunction, .file, .stripePayment, .vivaPayment, .custom, .unsupported, .unavailable:
+        case .operation,
+             .clientFunction,
+             .file,
+             .stripePayment,
+             .vivaPayment,
+             .custom,
+             .unsupported,
+             .unavailable:
             nil
         default:
             item.caption

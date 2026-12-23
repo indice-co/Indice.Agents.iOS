@@ -67,11 +67,13 @@ struct PendingOperation: Equatable {
         let code: String?
 
         func matches(_ text: String) -> Bool {
-            label.caseInsensitiveCompare(text) == .orderedSame || code?.caseInsensitiveCompare(text) == .orderedSame
+            label.caseInsensitiveCompare(text) == .orderedSame
+            || code?.caseInsensitiveCompare(text) == .orderedSame
         }
 
         func contains(_ query: String) -> Bool {
-            label.localizedCaseInsensitiveContains(query) || code?.localizedCaseInsensitiveContains(query) == true
+            label.localizedCaseInsensitiveContains(query)
+            || code?.localizedCaseInsensitiveContains(query) == true
         }
     }
 

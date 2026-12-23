@@ -2,7 +2,9 @@ import SwiftUI
 import AgentsClient
 
 extension ChatItem {
+    
     struct OperationView: View {
+        
         typealias Operation = AgentsClient::Operation
 
         @Environment(\.chatResponder) private var chatResponder

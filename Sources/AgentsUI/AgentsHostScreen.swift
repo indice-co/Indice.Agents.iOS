@@ -23,9 +23,9 @@ public struct AgentsHostConfiguration {
         case custom(dismissRequested: () -> Void)
     }
     
-    let theme: Theme
-    let disclaimer: String?
-    let dismissBehavior: DismissBehavior
+    public let theme: Theme
+    public let disclaimer: String?
+    public let dismissBehavior: DismissBehavior
     public let pendingChoicePolicy: PendingChoicePolicy
     
     public init(
@@ -121,14 +121,12 @@ public struct AgentsHostScreen<
                 .background(.background)
                 .accessibilityHidden(sidebarOpen)
                 .overlay {
-                    //if sidebarOpen {
-                        Color.black
-                            .contentShape(Rectangle())
-                            .ignoresSafeArea()
-                            .opacity(sidebarOpen ? 0.15 : 0)
-                            .allowsHitTesting(sidebarOpen)
-                            .onTapGesture { sidebarOpen = false }
-                    // }
+                    Color.black
+                        .contentShape(Rectangle())
+                        .ignoresSafeArea()
+                        .opacity(sidebarOpen ? 0.15 : 0)
+                        .allowsHitTesting(sidebarOpen)
+                        .onTapGesture { sidebarOpen = false }
                 }
                 .offset(x: sidebarOpen ? sidebarWidth : 0)
             }
